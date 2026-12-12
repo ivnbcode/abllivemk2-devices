@@ -1,7 +1,14 @@
 package com.omnilab.touch
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -9,13 +16,22 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Toast
 import com.omnilab.touch.audio.OmnichordSynthEngine
+import com.omnilab.touch.midi.MidiOutputEngine
 import com.omnilab.touch.ui.OmnichordInstrumentView
 
 class MainActivity : Activity() {
 
+    companion object {
+        private const val REQ_BLE_PERMS = 1001
+        private const val REQ_ENABLE_BT = 1002
+    }
+
     private lateinit var synthEngine: OmnichordSynthEngine
+    private lateinit var midiEngine: MidiOutputEngine
     private lateinit var instrumentView: OmnichordInstrumentView
+    private var localAudioEnabled: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,14 +40,119 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         synthEngine = OmnichordSynthEngine(applicationContext)
+        midiEngine = MidiOutputEngine(
+            context = applicationContext,
+            onStatusChanged = {
+                runOnUiThread {
+                    if (::instrumentView.isInitialized) {
+                        instrumentView.invalidate()
+                    }
+                }
+            }
+        )
+
         instrumentView = OmnichordInstrumentView(
             context = this,
             synth = synthEngine,
-            onToggleOrientation = { toggleScreenOrientation() }
+            midi = midiEngine,
+            onToggleOrientation = { toggleScreenOrientation() },
+            onRequestToggleBleMidi = { handleToggleBleMidi() },
+            onLocalAudioModeChanged = { enabled -> handleLocalAudioModeChanged(enabled) }
         )
+        localAudioEnabled = instrumentView.isLocalAudioEnabled()
 
         setContentView(instrumentView)
         enableImmersiveFullscreen()
+    }
+
+    private fun handleLocalAudioModeChanged(enabled: Boolean) {
+        localAudioEnabled = enabled
+        if (enabled) {
+            synthEngine.start()
+        } else {
+            synthEngine.stop()
+        }
+    }
+
+    private fun handleToggleBleMidi() {
+        if (midiEngine.bleEnabled) {
+            midiEngine.stopBleMidi()
+            Toast.makeText(this, "BLE MIDI desactivado", Toast.LENGTH_SHORT).show()
+            instrumentView.invalidate()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            Toast.makeText(this, "Bluetooth BLE MIDI requiere Android 6.0+", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !midiEngine.hasBlePermissions()) {
+            requestPermissions(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_ADVERTISE,
+                    Manifest.permission.BLUETOOTH_CONNECT
+                ),
+                REQ_BLE_PERMS
+            )
+            return
+        }
+
+        startBleMidiAfterPermission()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startBleMidiAfterPermission() {
+        val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = btManager?.adapter
+        if (adapter == null) {
+            Toast.makeText(this, "Este dispositivo no tiene Bluetooth", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (!adapter.isEnabled) {
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE_BT)
+            } catch (_: Exception) {
+                Toast.makeText(this, "Activa Bluetooth en los ajustes de Android", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
+        val msg = midiEngine.startBleMidi()
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        instrumentView.invalidate()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_BLE_PERMS) {
+            val allGranted = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            if (allGranted) {
+                startBleMidiAfterPermission()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Permiso Bluetooth requerido para transmitir BLE MIDI",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    @Deprecated("Legacy activity result for Bluetooth enable prompt")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ENABLE_BT && resultCode == RESULT_OK) {
+            startBleMidiAfterPermission()
+        }
     }
 
     private fun toggleScreenOrientation() {
@@ -74,15 +195,20 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         enableImmersiveFullscreen()
-        synthEngine.start()
+        if (localAudioEnabled) {
+            synthEngine.start()
+        }
+        midiEngine.rescanUsbMidiDevices()
     }
 
     override fun onPause() {
+        midiEngine.sendAllNotesOff()
         synthEngine.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
+        midiEngine.release()
         synthEngine.stop()
         super.onDestroy()
     }

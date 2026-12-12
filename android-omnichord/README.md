@@ -1,6 +1,22 @@
-# OMNI-TOUCH MkII — App Nativa Android (Teléfonos y Tablets)
+# OMNI-TOUCH MkII — App Nativa Android (Teléfonos y Tablets · Audio + BLE/USB MIDI)
 
-Versión nativa para **Android (Kotlin + AudioTrack PCM de Baja Latencia + Canvas Multitouch)** del **Suzuki Omnichord (OM-27 / OM-84)**, diseñada exclusivamente para **pantallas táctiles de teléfonos y tablets** (sin dependencias MIDI externas) y optimizada al extremo para correr con el mínimo consumo de CPU y RAM en cualquier procesador.
+Versión nativa para **Android (Kotlin + AudioTrack PCM de Baja Latencia + Canvas Multitouch + Salida BLE/USB MIDI)** del **Suzuki Omnichord (OM-27 / OM-84)**, diseñada para **pantallas táctiles de teléfonos y tablets** y optimizada al extremo para correr con el mínimo consumo de CPU y RAM en cualquier procesador (~61 KB APK).
+
+---
+
+## Salida MIDI a Ableton Live / DAWs (Bluetooth BLE MIDI + USB MIDI)
+
+Desde la versión **1.1.0**, **OMNI-TOUCH MkII** puede controlar directamente sintetizadores en **Ableton Live** (u otro DAW):
+
+- **Bluetooth LE MIDI (`BLE MIDI 1.0`)**: Actívalo en el botón **`MIDI`** de la barra superior → **`📡 ACTIVAR BLUETOOTH BLE MIDI`**. Tu teléfono o tablet se anuncia como periférico BLE MIDI estándar.
+  - **En Windows 10/11**: Conecta usando **MIDIberry** (Microsoft Store) + **loopMIDI** y activa la entrada `loopMIDI` (Track) en Ableton Live.
+  - **En macOS**: Conecta directamente en *Configuración de Audio MIDI → MIDI Studio → Bluetooth*.
+- **USB MIDI nativo (`Android 6.0+`)**: Conecta tu teléfono/tablet al PC por cable USB, elige **MIDI** en las preferencias USB de Android y Ableton Live lo detecta automáticamente con ~2 ms de latencia sin apps adicionales.
+- **Mapeo de canales MIDI**:
+  - **Canal 1 (`CH 1`)**: 16 cuerdas *Sonic Strings* con velocidad dinámica y *Note Off* automático según el control de *Sustain*.
+  - **Canal 2 (`CH 2`, opcional)**: Notas del acorde activo (bajo + tríada/séptima).
+- **Modo `🔇 SOLO MIDI (0% CPU)`**: Apaga el sintetizador interno de Android para ahorrar batería y CPU cuando solo quieras disparar plugins de Ableton Live.
+- **Botón `🛑 MIDI PANIC`**: Envía `CC 123` (All Notes Off) en ambos canales para cortar cualquier nota colgada al instante.
 
 ---
 

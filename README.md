@@ -11,7 +11,7 @@ Colección de instrumentos musicales virtuales y procesadores de audio diseñado
 | # | Dispositivo / App | Plataformas | Descripción Principal |
 | :- | :--- | :--- | :--- |
 | **01** | **OMNI-LAB MkII** | Web (`omnilab.html`) + Ableton Live (`.amxd`) | Emulador del mítico **Suzuki Omnichord (OM-27 / OM-84)**. Convierte la tira táctil de Modulación (`CC 1`) del **Arturia MiniLab MkII** en las 16 cuerdas metálicas *Sonic Strings* a lo largo de 4 octavas, con detección de acordes en tiempo real desde las 25 teclas y 8 acordes asignables a los Pads. |
-| **01-B** | **OMNI-TOUCH MkII (Android)** | Android Nativo (`OMNI-TOUCH_MkII_Android.apk` · **47 KB**) | Versión nativa para **teléfonos y tablets Android** en **Kotlin + AudioTrack PCM de baja latencia**, diseñada 100% para pantalla táctil multitouch (sin MIDI) y optimizada para correr con `< 2% CPU` y `0 GC` en cualquier procesador. |
+| **01-B** | **OMNI-TOUCH MkII (Android)** | Android Nativo (`OMNI-TOUCH_MkII_Android.apk` · **61 KB**) | Versión nativa para **teléfonos y tablets Android** en **Kotlin + AudioTrack PCM de baja latencia**, diseñada para pantalla táctil multitouch con **salida Bluetooth BLE MIDI + USB MIDI a Ableton Live** y modo `SOLO MIDI`, optimizada para correr con `< 2% CPU` y `0 GC` en cualquier procesador. |
 | **02** | **SPATIAL-LAB 3D MkII** | Web (`spatiallab.html`) + Ableton Live (`.amxd`) | Posicionador de **Audio Espacial Binaural 360°** con radar 3D interactivo, hasta 4 fuentes simultáneas, micro-retardos interaurales (ITD), sombra acústica de cabeza (ILD), órbitas LFO 3D, reflexiones de sala y control por tira Mod (`CC 1`) y Pads del **Arturia MiniLab MkII**. |
 
 ---
@@ -22,7 +22,7 @@ Colección de instrumentos musicales virtuales y procesadores de audio diseñado
 ├── index.html                          # Portal Hub de dispositivos y centro de descargas (.amxd, .zip y .apk)
 ├── omnilab.html                        # Interfaz Web de 01 · OMNI-LAB MkII (Suzuki Omnichord + MiniLab MkII)
 ├── spatiallab.html                     # Interfaz Web de 02 · SPATIAL-LAB 3D MkII (Radar Binaural 360°)
-├── OMNI-TOUCH_MkII_Android.apk         # APK Android nativo compilado, minificado y firmado (47 KB)
+├── OMNI-TOUCH_MkII_Android.apk         # APK Android nativo compilado, minificado y firmado (61 KB · v1.1.0)
 ├── package.json                        # Configuración de Vite (multi-página)
 ├── vite.config.js                      # Entradas de compilación para index, omnilab y spatiallab
 ├── src/                                # Código fuente de los dispositivos Web (Web Audio + Web MIDI)
@@ -41,8 +41,10 @@ Colección de instrumentos musicales virtuales y procesadores de audio diseñado
 │       ├── audio/
 │       │   ├── MusicTheory.kt          # Tablas precalculadas de frecuencias MIDI, 96 acordes y 16 cuerdas
 │       │   └── OmnichordSynthEngine.kt # Motor PCM en tiempo real sin asignaciones (0 GC) + Ritmos OM-84
+│       ├── midi/
+│       │   └── MidiOutputEngine.kt     # Servidor periférico BLE MIDI 1.0 (Bluetooth) + Salida USB MIDI
 │       └── ui/
-│           └── OmnichordInstrumentView.kt # Vista Canvas multitouch (10 dedos) adaptable a teléfono y tablet
+│           └── OmnichordInstrumentView.kt # Vista Canvas multitouch (10 dedos) + Panel Síntesis y MIDI DAW
 └── max-for-live/                       # Colección de dispositivos Max for Live (.amxd) para Ableton Live
     ├── README.md                       # Índice de dispositivos Max for Live
     ├── omnilab-mk2/                    # Dispositivo #1: OMNI-LAB MkII (MIDI Effect .amxd + .js + .zip)
@@ -53,13 +55,19 @@ Colección de instrumentos musicales virtuales y procesadores de audio diseñado
 
 ## 1. App Nativa Android: OMNI-TOUCH MkII (Teléfonos y Tablets)
 
-Diseñada específicamente para tocar el Omnichord directamente en la **pantalla táctil de cualquier teléfono o tablet Android** sin necesidad de controladores MIDI externos:
+Diseñada para tocar el Omnichord directamente en la **pantalla táctil de cualquier teléfono o tablet Android** —tanto con su sintetizador interno como controlando **Ableton Live** por **Bluetooth BLE MIDI** o **USB MIDI**:
 
-- **Optimización Extrema para Cualquier Procesador (`47 KB` APK / `0 GC`)**:
+- **Optimización Extrema para Cualquier Procesador (`61 KB` APK / `0 GC`)**:
   - Construida en **Kotlin puro sobre el SDK nativo de Android** sin librerías pesadas externas.
   - Motor de síntesis PCM en tiempo real ([`OmnichordSynthEngine.kt`](./android-omnichord/app/src/main/java/com/omnilab/touch/audio/OmnichordSynthEngine.kt)) corriendo en un hilo `THREAD_PRIORITY_URGENT_AUDIO` con `AudioTrack` en modo `PERFORMANCE_MODE_LOW_LATENCY`.
-  - **Cero recolección de basura (0 bytes/s)** en el hilo de audio: tablas de onda precalculadas de 2048 muestras, filtros dinámicos de 1 polo por cuerda, **Chorus Estéreo BBD** y **Reverb Algorítmica Schroeder** sobre buffers circulares estáticos.
+  - **Cero recolección de basura (0 bytes/s)** en el hilo de audio y en el hilo MIDI: tablas de onda precalculadas de 2048 muestras, **Chorus Estéreo BBD**, **Reverb Algorítmica Schroeder** y paquetes BLE/USB MIDI preasignados.
   - **0% de uso de CPU/GPU en reposo**: las voces inactivas se saltan en una sola instrucción y el `Canvas` detiene su bucle de redibujado cuando no hay audio ni toques activos.
+- **Controlador MIDI Inalámbrico (BLE MIDI) y USB para Ableton Live**:
+  - **Bluetooth Low Energy MIDI 1.0** ([`MidiOutputEngine.kt`](./android-omnichord/app/src/main/java/com/omnilab/touch/midi/MidiOutputEngine.kt)): toca el botón **`MIDI`** → **`📡 ACTIVAR BLUETOOTH BLE MIDI`** para conectar a Ableton Live (nativo en macOS; mediante **MIDIberry + loopMIDI** en Windows).
+  - **USB MIDI plug-and-play**: conecta por cable USB en modo *MIDI* para latencia de ~2 ms directo a Windows/macOS.
+  - **Canal 1 (`CH 1`)**: Rasgueo de las 16 cuerdas *Sonic Strings* con velocidad dinámica y *Note Off* automático según el *Sustain*.
+  - **Canal 2 (`CH 2`, opcional)**: Envío del acorde activo (bajo + tríada/séptima).
+  - **Modo `🔇 SOLO MIDI (0% CPU)`** y botón **`🛑 MIDI PANIC (CC 123)`** integrados.
 - **Ergonomía Táctil Multitouch (Horizontal y Vertical)**:
   - **Modo Horizontal (Landscape)**: Postura ergonómica a dos manos con la matriz de acordes a la izquierda y el **Strumplate vertical de 16 cuerdas** de borde a borde a la derecha.
   - **Modo Vertical (Portrait)**: Conmutable al instante mediante el botón **`🔄 VERT / HORIZ`** sin cortar el sonido.

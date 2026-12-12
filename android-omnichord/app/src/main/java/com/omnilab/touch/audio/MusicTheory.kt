@@ -142,7 +142,7 @@ object MusicTheory {
     }
 
     /**
-     * Fills the Chord Pad accompaniment frequencies in-place:
+     * Fills the Chord Pad accompaniment frequencies (and optionally MIDI note numbers) in-place:
      * outFreqs[0] = Sub-bass root (C2 area)
      * outFreqs[1..4] = Chord triad / 7th voices (C3-C4 area)
      * Returns the number of active voices (4 for triads, 5 for 7th chords).
@@ -150,7 +150,8 @@ object MusicTheory {
     fun fillChordVoicingFreqs(
         rootSemitone: Int,
         chordTypeIdx: Int,
-        outFreqs: FloatArray
+        outFreqs: FloatArray,
+        outMidi: IntArray? = null
     ): Int {
         val chordDef = CHORD_TYPES[chordTypeIdx.coerceIn(0, NUM_CHORD_TYPES - 1)]
         val intervals = chordDef.intervals
@@ -158,9 +159,11 @@ object MusicTheory {
         val baseMidi = (48 + rootSemitone).coerceIn(36, 96)
 
         outFreqs[0] = MIDI_FREQS[bassMidi]
+        outMidi?.set(0, bassMidi)
         for (i in intervals.indices) {
             val m = (baseMidi + intervals[i]).coerceIn(24, 108)
             outFreqs[i + 1] = MIDI_FREQS[m]
+            outMidi?.set(i + 1, m)
         }
         return intervals.size + 1
     }
