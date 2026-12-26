@@ -1,36 +1,27 @@
-# Dependencies
-node_modules/
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
 
-# Build output
-dist/
-dist-ssr/
-*.local
+# Local SDK / keystore configuration
+local.properties
+*.jks
+*.keystore
 
-# Editor & OS files
-.vscode/
+# Android Studio / IntelliJ IDEA
 .idea/
+*.iml
+*.ipr
+*.iws
+
+# OS & editor files
+.vscode/
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Python cache
-__pycache__/
-*.py[cod]
-
 # Logs
-logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
-# Android build intermediates
-android-omnichord/.gradle/
-android-omnichord/build/
-android-omnichord/app/build/
-android-omnichord/local.properties
-android-ancient-ambient/.gradle/
-android-ancient-ambient/build/
-android-ancient-ambient/app/build/
-android-ancient-ambient/local.properties

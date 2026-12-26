@@ -1,112 +1,91 @@
-# ABLLIVEMK2-DEVICES — Suite de Instrumentos Web MIDI, Max for Live (`.amxd`) y App Nativa Android (`.apk`)
+# OMNI-TOUCH MkII — Omnichord Nativo para Android
 
-Colección de instrumentos musicales virtuales y procesadores de audio diseñados para **Ableton Live (Max for Live)**, navegadores **Web (Web Audio + Web MIDI)** con integración directa para **Arturia MiniLab MkII**, y **dispositivos móviles Android (Teléfonos y Tablets)** con síntesis nativa de ultra-baja latencia.
+Aplicación nativa de Android (**Kotlin puro + AudioTrack PCM de baja latencia + Canvas multitouch + BLE/USB MIDI**) inspirada en el **Suzuki Omnichord (OM-27 / OM-84)**, diseñada para teléfonos y tablets Android.
 
-🌐 **Portal Web / Hub en Vivo (GitHub Pages):** [https://ivnbcode.github.io/abllivemk2-devices/](https://ivnbcode.github.io/abllivemk2-devices/)
-
----
-
-## Catálogo de Dispositivos y Aplicaciones
-
-| # | Dispositivo / App | Plataformas | Descripción Principal |
-| :- | :--- | :--- | :--- |
-| **01** | **OMNI-LAB MkII** | Web (`omnilab.html`) + Ableton Live (`.amxd`) | Emulador del mítico **Suzuki Omnichord (OM-27 / OM-84)**. Convierte la tira táctil de Modulación (`CC 1`) del **Arturia MiniLab MkII** en las 16 cuerdas metálicas *Sonic Strings* a lo largo de 4 octavas, con detección de acordes en tiempo real desde las 25 teclas y 8 acordes asignables a los Pads. |
-| **01-B** | **OMNI-TOUCH MkII (Android)** | Android Nativo (`OMNI-TOUCH_MkII_Android.apk` · **61 KB**) | Versión nativa para **teléfonos y tablets Android** en **Kotlin + AudioTrack PCM de baja latencia**, diseñada para pantalla táctil multitouch con **salida Bluetooth BLE MIDI + USB MIDI a Ableton Live** y modo `SOLO MIDI`, optimizada para correr con `< 2% CPU` y `0 GC` en cualquier procesador. |
-| **02** | **SPATIAL-LAB 3D MkII** | Web (`spatiallab.html`) + Ableton Live (`.amxd`) | Posicionador de **Audio Espacial Binaural 360°** con radar 3D interactivo, hasta 4 fuentes simultáneas, micro-retardos interaurales (ITD), sombra acústica de cabeza (ILD), órbitas LFO 3D, reflexiones de sala y control por tira Mod (`CC 1`) y Pads del **Arturia MiniLab MkII**. |
+Funciona tanto como **instrumento autónomo de ultra-baja latencia** como **controlador MIDI inalámbrico (Bluetooth LE MIDI) y USB MIDI** para **Ableton Live** y otros DAWs, manteniendo un APK ultracompacto (**~61 KB**) y cero asignaciones de memoria (`0 GC`) en los hilos críticos de audio y MIDI.
 
 ---
 
-## Estructura del Repositorio
+## Instalación rápida (APK listo para usar)
+
+1. Descarga [**`OMNI-TOUCH_MkII_Android.apk`**](./OMNI-TOUCH_MkII_Android.apk) en tu teléfono o tablet Android (**Android 5.0 / API 21 en adelante**).
+2. Permite la instalación desde orígenes desconocidos si Android lo solicita e instala el paquete `com.omnilab.touch`.
+
+---
+
+## Arquitectura y estructura del proyecto
 
 ```text
-├── index.html                          # Portal Hub de dispositivos y centro de descargas (.amxd, .zip y .apk)
-├── omnilab.html                        # Interfaz Web de 01 · OMNI-LAB MkII (Suzuki Omnichord + MiniLab MkII)
-├── spatiallab.html                     # Interfaz Web de 02 · SPATIAL-LAB 3D MkII (Radar Binaural 360°)
-├── OMNI-TOUCH_MkII_Android.apk         # APK Android nativo compilado, minificado y firmado (61 KB · v1.1.0)
-├── package.json                        # Configuración de Vite (multi-página)
-├── vite.config.js                      # Entradas de compilación para index, omnilab y spatiallab
-├── src/                                # Código fuente de los dispositivos Web (Web Audio + Web MIDI)
-│   ├── audioEngine.js                  # Motor de síntesis Sonic Strings + Chorus BBD + Reverb + Chord Hold
-│   ├── chords.js                       # Matriz de acordes, voicings y detección MIDI de tríadas/séptimas
-│   ├── midiController.js               # Integración Web MIDI con Arturia MiniLab MkII (CC1, Pitch, Pads, Teclas)
-│   ├── omnilabApp.js                   # Controlador de interfaz y osciloscopio OLED para OMNI-LAB MkII
-│   ├── spatialEngine.js                # Motor DSP Binaural 3D (HRTF, ITD/ILD, Doppler, Sala y 4 fuentes)
-│   ├── spatiallabApp.js                # Radar 3D en Canvas y controlador MIDI para SPATIAL-LAB 3D MkII
-│   └── style.css                       # Sistema de diseño hardware retro / consola de estudio
-├── android-omnichord/                  # Proyecto Android Nativo (Kotlin) — OMNI-TOUCH MkII
-│   ├── README.md                       # Documentación técnica de la versión Android
-│   ├── OMNI-TOUCH_MkII_Android.apk     # Copia del APK Release listo para instalar
-│   └── app/src/main/java/com/omnilab/touch/
-│       ├── MainActivity.kt             # Actividad full-screen inmersiva con cambio rápido Horizontal/Vertical
-│       ├── audio/
-│       │   ├── MusicTheory.kt          # Tablas precalculadas de frecuencias MIDI, 96 acordes y 16 cuerdas
-│       │   └── OmnichordSynthEngine.kt # Motor PCM en tiempo real sin asignaciones (0 GC) + Ritmos OM-84
-│       ├── midi/
-│       │   └── MidiOutputEngine.kt     # Servidor periférico BLE MIDI 1.0 (Bluetooth) + Salida USB MIDI
-│       └── ui/
-│           └── OmnichordInstrumentView.kt # Vista Canvas multitouch (10 dedos) + Panel Síntesis y MIDI DAW
-└── max-for-live/                       # Colección de dispositivos Max for Live (.amxd) para Ableton Live
-    ├── README.md                       # Índice de dispositivos Max for Live
-    ├── omnilab-mk2/                    # Dispositivo #1: OMNI-LAB MkII (MIDI Effect .amxd + .js + .zip)
-    └── spatiallab-3d/                  # Dispositivo #2: SPATIAL-LAB 3D MkII (Audio Effect .amxd + .js + .zip)
+├── OMNI-TOUCH_MkII_Android.apk                 # APK Release minificado y firmado listo para instalar
+├── build.gradle.kts                            # Configuración Gradle raíz (AGP 8.2.2, Kotlin 1.9.22)
+├── settings.gradle.kts                         # Proyecto Gradle OmniTouchAndroid (:app)
+├── gradle.properties                           # Parámetros multiplataforma de Gradle/Android
+├── gradlew / gradlew.bat                       # Gradle Wrapper 8.5
+├── .github/workflows/android-ci.yml            # CI en GitHub Actions (tests + build Debug/Release)
+└── app/
+    ├── build.gradle.kts                        # SDK 21..34, R8 minify + shrinkResources, 0 dependencias runtime
+    ├── proguard-rules.pro                      # Reglas de optimización R8/ProGuard
+    └── src/
+        ├── main/
+        │   ├── AndroidManifest.xml             # Fullscreen inmersivo, permisos BLE MIDI y features hardware
+        │   ├── res/drawable/ic_launcher.xml    # Ícono vectorial hardware Omnichord
+        │   └── java/com/omnilab/touch/
+        │       ├── MainActivity.kt             # Ciclo de vida, inmersión fullscreen, permisos BLE y rotación
+        │       ├── audio/
+        │       │   ├── MusicTheory.kt          # Círculo de quintas, 96 acordes, frecuencias MIDI y 16 cuerdas
+        │       │   └── OmnichordSynthEngine.kt # Motor DSP PCM (16 cuerdas, órgano, ritmos OM-84, chorus, reverb)
+        │       ├── midi/
+        │       │   └── MidiOutputEngine.kt     # Servidor periférico BLE MIDI 1.0 + salida nativa USB MIDI
+        │       └── ui/
+        │           └── OmnichordInstrumentView.kt # Interfaz Canvas multitouch (10 dedos) + panel Síntesis/MIDI
+        └── test/java/com/omnilab/touch/audio/
+            └── MusicTheoryTest.kt              # Pruebas unitarias de teoría musical, acordes y Sonic Strings
 ```
 
 ---
 
-## 1. App Nativa Android: OMNI-TOUCH MkII (Teléfonos y Tablets)
+## Características principales
 
-Diseñada para tocar el Omnichord directamente en la **pantalla táctil de cualquier teléfono o tablet Android** —tanto con su sintetizador interno como controlando **Ableton Live** por **Bluetooth BLE MIDI** o **USB MIDI**:
+### 1. Motor de síntesis PCM en tiempo real (`OmnichordSynthEngine.kt`)
+- **Hilo de audio dedicado** con prioridad `THREAD_PRIORITY_URGENT_AUDIO` y `AudioTrack` en modo `PERFORMANCE_MODE_LOW_LATENCY` (API 26+).
+- **Zero-GC en el bucle DSP**: arreglos primitivos preasignados (`FloatArray` / `BooleanArray`) y 4 tablas de onda de 2048 muestras (`harp`, `chime`, `organ`, `sine`).
+- **16 cuerdas polifónicas (*Sonic Strings*)**: doble oscilador desafinado (~5.5 cents), armónico de octava (*chime*), filtro paso-bajo dinámico por voz y panorama estéreo. Las cuerdas inactivas se omiten automáticamente.
+- **Órgano de acompañamiento (*Chord Hold*)**: 5 voces (sub-bajo + tríada/séptima) con portamento suave y modo `HOLD: FIJO` o `PULSO`.
+- **Caja de ritmos analógica OM-84**: 5 patrones sintetizados matemáticamente (`ROCK`, `BOSSA`, `DISCO`, `WALTZ`, `SLOW`) con tempo ajustable (`70–160 BPM`).
+- **Efectos integrados**: Chorus estéreo BBD y Reverb algorítmica Schroeder, más osciloscopio OLED en tiempo real.
 
-- **Optimización Extrema para Cualquier Procesador (`61 KB` APK / `0 GC`)**:
-  - Construida en **Kotlin puro sobre el SDK nativo de Android** sin librerías pesadas externas.
-  - Motor de síntesis PCM en tiempo real ([`OmnichordSynthEngine.kt`](./android-omnichord/app/src/main/java/com/omnilab/touch/audio/OmnichordSynthEngine.kt)) corriendo en un hilo `THREAD_PRIORITY_URGENT_AUDIO` con `AudioTrack` en modo `PERFORMANCE_MODE_LOW_LATENCY`.
-  - **Cero recolección de basura (0 bytes/s)** en el hilo de audio y en el hilo MIDI: tablas de onda precalculadas de 2048 muestras, **Chorus Estéreo BBD**, **Reverb Algorítmica Schroeder** y paquetes BLE/USB MIDI preasignados.
-  - **0% de uso de CPU/GPU en reposo**: las voces inactivas se saltan en una sola instrucción y el `Canvas` detiene su bucle de redibujado cuando no hay audio ni toques activos.
-- **Controlador MIDI Inalámbrico (BLE MIDI) y USB para Ableton Live**:
-  - **Bluetooth Low Energy MIDI 1.0** ([`MidiOutputEngine.kt`](./android-omnichord/app/src/main/java/com/omnilab/touch/midi/MidiOutputEngine.kt)): toca el botón **`MIDI`** → **`📡 ACTIVAR BLUETOOTH BLE MIDI`** para conectar a Ableton Live (nativo en macOS; mediante **MIDIberry + loopMIDI** en Windows).
-  - **USB MIDI plug-and-play**: conecta por cable USB en modo *MIDI* para latencia de ~2 ms directo a Windows/macOS.
-  - **Canal 1 (`CH 1`)**: Rasgueo de las 16 cuerdas *Sonic Strings* con velocidad dinámica y *Note Off* automático según el *Sustain*.
-  - **Canal 2 (`CH 2`, opcional)**: Envío del acorde activo (bajo + tríada/séptima).
-  - **Modo `🔇 SOLO MIDI (0% CPU)`** y botón **`🛑 MIDI PANIC (CC 123)`** integrados.
-- **Ergonomía Táctil Multitouch (Horizontal y Vertical)**:
-  - **Modo Horizontal (Landscape)**: Postura ergonómica a dos manos con la matriz de acordes a la izquierda y el **Strumplate vertical de 16 cuerdas** de borde a borde a la derecha.
-  - **Modo Vertical (Portrait)**: Conmutable al instante mediante el botón **`🔄 VERT / HORIZ`** sin cortar el sonido.
-  - **Interpolación continua de rasgueo (10 dedos)**: desliza uno o varios dedos por las 16 cuerdas *Sonic Strings* a cualquier velocidad sin saltar ninguna cuerda, con sensibilidad dinámica a la velocidad del barrido.
-  - **Matriz de 48 a 96 Acordes + 8 Pads de Memoria Rápida**: incluye acordes *Major, Minor, 7th, Maj7* y modo extendido (`+ACORDES`) con *Min7, Dim, Aug, Sus4*.
-  - **Modo `HOLD: FIJO / PULSO`** + **Panel desplegable `⚙ SONIDO`** + **Caja de Ritmos Analógica OM-84 integrada** (*Rock, Bossa, Disco, Waltz, Slow*).
+### 2. Salida MIDI a Ableton Live / DAWs (`MidiOutputEngine.kt`)
+- **Bluetooth Low Energy MIDI 1.0 (`BLE MIDI`)**: servidor GATT periférico estándar (`03B80E5A-EDE8-4B33-A751-6CE34EC4C700`), activable desde **`MIDI` → `ACTIVAR BLUETOOTH BLE MIDI`**.
+  - **macOS**: conectar desde *Configuración de Audio MIDI → MIDI Studio → Bluetooth*.
+  - **Windows 10/11**: conectar con **MIDIberry** + **loopMIDI** y habilitar la entrada en Ableton Live.
+- **USB MIDI nativo (Android 6.0+ / API 23+)**: detección automática y plug-and-play al conectar el cable en modo USB **MIDI**.
+- **Ruteo de canales**:
+  - **Canal 1 (`CH 1`)**: las 16 cuerdas *Sonic Strings* con velocidad dinámica y *Note Off* sincronizado al *Sustain*.
+  - **Canal 2 (`CH 2`, opcional)**: notas del acorde activo (bajo + tríada/séptima).
+- **Modo `SOLO MIDI (0% CPU)`**: apaga el sintetizador interno para usar el teléfono exclusivamente como controlador MIDI.
+- **Botón `MIDI PANIC`**: envía *Note Off* de notas activas y `CC 123` (*All Notes Off*) en ambos canales.
 
-### Instalación y Compilación en Android
-1. Descarga e instala directamente [**`OMNI-TOUCH_MkII_Android.apk`**](./OMNI-TOUCH_MkII_Android.apk) en tu teléfono o tablet Android (compatible desde Android 5.0 / API 21 hasta Android 14+).
-2. Para compilar desde el código fuente:
-   ```bash
-   cd android-omnichord
-   ./gradlew assembleRelease
-   ```
+### 3. Interfaz táctil multitouch adaptable (`OmnichordInstrumentView.kt`)
+- **Un único `Canvas` acelerado por hardware**: sin jerarquías pesadas de vistas y con redibujado bajo demanda (0% uso en reposo).
+- **Multitouch de hasta 10 dedos** con interpolación de barrido en el *Strumplate* de 16 cuerdas para que nunca se salten cuerdas al rasguear rápido.
+- **Matriz en Círculo de Quintas**: 48 acordes visibles por defecto (*Major, Minor, 7th, Maj7*) ampliables a **96 acordes** (`+ACORDES`: *Min7, Dim, Aug, Sus4*) + **8 Pads de Memoria Rápida** programables (`+MEMORIA`) persistidos en `SharedPreferences`.
+- **Layout adaptable** a teléfonos y tablets en **Horizontal (Landscape)** y **Vertical (Portrait)** con botón de rotación instantánea (`↻`) sin cortar el audio, más botón **`AUTO-STRUM`** y panel desplegable de **8 parámetros de síntesis** y **control MIDI DAW**.
 
 ---
 
-## 2. Dispositivos para Ableton Live (Max for Live `.amxd`)
+## Compilación y pruebas desde código fuente
 
-### 01 · OMNI-LAB MkII (`max-for-live/omnilab-mk2/`)
-1. Descarga [`OMNI-LAB_MkII_Ableton_M4L.zip`](./max-for-live/omnilab-mk2/OMNI-LAB_MkII_Ableton_M4L.zip) o entra en [`max-for-live/omnilab-mk2/`](./max-for-live/omnilab-mk2/).
-2. Arrastra **`OMNI-LAB_MkII.amxd`** a una pista MIDI de **Ableton Live** (manteniendo `omnilab_m4l.js` en la misma carpeta) delante de cualquier sintetizador (*Wavetable*, *Drift*, *Electric*, *Analog Lab*, etc.).
-3. Controles en **Arturia MiniLab MkII** (y parámetros automatizables en Ableton Live):
-   - **Tira de Modulación (`CC 1`) / Dial `Strum`**: Rasguea las 16 cuerdas *Sonic Strings* a través de 4 octavas.
-   - **Pads 1–8 (`Notas 36–43`)**: Disparan 8 acordes predefinidos al instante.
-   - **25 Teclas (`Nota 48+`)**: Detectan acordes y tríadas/séptimas en tiempo real.
-
-### 02 · SPATIAL-LAB 3D MkII (`max-for-live/spatiallab-3d/`)
-1. Descarga [`SPATIAL-LAB_3D_MkII_Ableton_M4L.zip`](./max-for-live/spatiallab-3d/SPATIAL-LAB_3D_MkII_Ableton_M4L.zip) o entra en [`max-for-live/spatiallab-3d/`](./max-for-live/spatiallab-3d/).
-2. Arrastra **`SPATIAL-LAB_3D_MkII.amxd`** como efecto de audio en cualquier pista de **Ableton Live**.
-3. Posiciona el sonido en 360° mediante las perillas **Pos X, Pos Y, Elev Z, Orbit Rate, Orbit Depth y Room Size**, o usa la **Tira Mod (`CC 1`)** para girar la fuente 360° alrededor del oyente.
-
----
-
-## 3. Desarrollo Local de la Suite Web (Vite)
+Requisitos: **JDK 17+** y **Android SDK (API 34)**.
 
 ```bash
-npm install
-npm run dev
+# Ejecutar pruebas unitarias
+./gradlew testDebugUnitTest
+
+# Compilar APK Debug
+./gradlew assembleDebug
+
+# Compilar APK Release optimizado y firmado
+./gradlew assembleRelease
 ```
 
-Abre `http://localhost:5173/` en un navegador compatible con Web MIDI (Chrome, Edge, Brave u Opera) para acceder al **Hub de Dispositivos**, abrir **OMNI-LAB MkII** (`omnilab.html`) o **SPATIAL-LAB 3D MkII** (`spatiallab.html`).
+El APK compilado de release se genera en `app/build/outputs/apk/release/app-release.apk`.
