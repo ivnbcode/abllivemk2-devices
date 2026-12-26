@@ -16,6 +16,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -25,6 +26,7 @@ import com.omnilab.touch.audio.OmnichordSynthEngine
 import com.omnilab.touch.audio.WavRecorder
 import com.omnilab.touch.midi.MidiOutputEngine
 import com.omnilab.touch.ui.OmnichordInstrumentView
+import com.omnilab.touch.update.ApkFileProvider
 import com.omnilab.touch.update.AppUpdateChecker
 
 class MainActivity : Activity() {
@@ -41,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var instrumentView: OmnichordInstrumentView
     private var localAudioEnabled: Boolean = true
     private var noisyReceiverRegistered: Boolean = false
+    private var pendingInstallApk: Boolean = false
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -114,12 +117,68 @@ class MainActivity : Activity() {
             onRequestToggleBleMidi = { handleToggleBleMidi() },
             onLocalAudioModeChanged = { enabled -> handleLocalAudioModeChanged(enabled) },
             onRequestCheckUpdate = { updateChecker.checkForUpdates() },
-            onRequestOpenUpdateUrl = { url -> openExternalUrl(url) }
+            onRequestOpenUpdateUrl = { handleInAppUpdateAction() }
         )
         localAudioEnabled = instrumentView.isLocalAudioEnabled()
 
         setContentView(instrumentView)
         enableImmersiveFullscreen()
+    }
+
+    private fun handleInAppUpdateAction() {
+        updateChecker.downloadAndInstallUpdate(
+            onApkReady = {
+                runOnUiThread { launchApkInstaller() }
+            },
+            onFallbackBrowser = { url ->
+                runOnUiThread { openExternalUrl(url) }
+            }
+        )
+    }
+
+    private fun launchApkInstaller() {
+        val apkFile = ApkFileProvider.getUpdateApkFile(applicationContext)
+        if (!apkFile.exists()) {
+            openExternalUrl(updateChecker.getActionDownloadUrl())
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = true
+            Toast.makeText(
+                this,
+                "Activa 'Permitir desde esta fuente' y vuelve para actualizar OMNI-TOUCH MkII",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(permIntent)
+            } catch (_: Exception) {
+                pendingInstallApk = false
+                openExternalUrl(updateChecker.getActionDownloadUrl())
+            }
+            return
+        }
+
+        pendingInstallApk = false
+        try {
+            val apkUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                ApkFileProvider.getUpdateApkUri()
+            } else {
+                Uri.fromFile(apkFile)
+            }
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
+        } catch (_: Exception) {
+            openExternalUrl(updateChecker.getActionDownloadUrl())
+        }
     }
 
     private fun openExternalUrl(url: String) {
@@ -275,6 +334,9 @@ class MainActivity : Activity() {
             synthEngine.start()
         }
         midiEngine.rescanUsbMidiDevices()
+        if (pendingInstallApk && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+            launchApkInstaller()
+        }
     }
 
     override fun onPause() {

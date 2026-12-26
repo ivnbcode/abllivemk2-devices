@@ -303,4 +303,122 @@ object MusicTheory {
         }
         return 5 // C fallback
     }
+
+    data class ProgressionPreset(
+        val id: String,
+        val title: String,
+        val vibe: String,
+        val roots: IntArray,
+        val types: IntArray,
+        val accentColor: Int
+    ) {
+        fun chordPreview(): String {
+            val sb = StringBuilder()
+            for (i in 0 until minOf(4, roots.size)) {
+                if (i > 0) sb.append(" · ")
+                sb.append(getChordSymbol(roots[i], types[i]))
+            }
+            return sb.toString()
+        }
+    }
+
+    // 12 Iconic Popular Chord Progressions (8 pads each, ready to load into any bank B1–B4)
+    val POPULAR_PROGRESSIONS = arrayOf(
+        ProgressionPreset(
+            id = "pop_classic",
+            title = "POP CLASSIC",
+            vibe = "I–V–vi–IV",
+            roots = intArrayOf(5, 6, 8, 4, 7, 9, 6, 5),
+            types = intArrayOf(0, 0, 1, 0, 1, 1, 2, 3),
+            accentColor = 0xFFE86A38.toInt()
+        ),
+        ProgressionPreset(
+            id = "doowop_50s",
+            title = "50s DOO-WOP",
+            vibe = "I–vi–IV–V",
+            roots = intArrayOf(5, 8, 4, 6, 5, 8, 7, 6),
+            types = intArrayOf(0, 1, 0, 0, 0, 1, 4, 2),
+            accentColor = 0xFFD9A738.toInt()
+        ),
+        ProgressionPreset(
+            id = "jazz_251",
+            title = "JAZZ ii–V–I",
+            vibe = "Neo-Soul",
+            roots = intArrayOf(7, 6, 5, 8, 4, 3, 2, 8),
+            types = intArrayOf(4, 2, 3, 4, 4, 2, 3, 2),
+            accentColor = 0xFF38B5A0.toInt()
+        ),
+        ProgressionPreset(
+            id = "lofi_chill",
+            title = "LO-FI CHILL",
+            vibe = "Mellow 7ths",
+            roots = intArrayOf(4, 9, 7, 5, 8, 6, 3, 5),
+            types = intArrayOf(3, 4, 4, 3, 4, 2, 3, 3),
+            accentColor = 0xFF5A95E8.toInt()
+        ),
+        ProgressionPreset(
+            id = "synthwave_80s",
+            title = "SYNTHWAVE 80s",
+            vibe = "vi–IV–I–V",
+            roots = intArrayOf(8, 4, 5, 6, 7, 9, 4, 9),
+            types = intArrayOf(1, 0, 0, 0, 1, 1, 0, 2),
+            accentColor = 0xFF9E6BE8.toInt()
+        ),
+        ProgressionPreset(
+            id = "andalusian",
+            title = "ANDALUZA",
+            vibe = "Flamenco",
+            roots = intArrayOf(8, 6, 4, 9, 8, 6, 4, 9),
+            types = intArrayOf(1, 0, 0, 0, 1, 0, 0, 2),
+            accentColor = 0xFFE0567E.toInt()
+        ),
+        ProgressionPreset(
+            id = "bossa_nova",
+            title = "BOSSA NOVA",
+            vibe = "Ipanema",
+            roots = intArrayOf(4, 6, 6, 5, 8, 7, 6, 5),
+            types = intArrayOf(3, 2, 4, 2, 4, 4, 2, 3),
+            accentColor = 0xFF52C466.toInt()
+        ),
+        ProgressionPreset(
+            id = "blues_12bar",
+            title = "BLUES 12-BAR",
+            vibe = "Dominant 7",
+            roots = intArrayOf(5, 4, 5, 6, 4, 5, 7, 6),
+            types = intArrayOf(2, 2, 2, 2, 2, 2, 4, 2),
+            accentColor = 0xFF42B8D4.toInt()
+        ),
+        ProgressionPreset(
+            id = "canon_ballad",
+            title = "CANON / BALADA",
+            vibe = "Pachelbel",
+            roots = intArrayOf(5, 6, 8, 9, 4, 5, 4, 6),
+            types = intArrayOf(0, 0, 1, 1, 0, 0, 0, 0),
+            accentColor = 0xFFE86A38.toInt()
+        ),
+        ProgressionPreset(
+            id = "city_pop",
+            title = "CITY POP",
+            vibe = "Royal Road",
+            roots = intArrayOf(4, 6, 9, 8, 7, 6, 5, 5),
+            types = intArrayOf(3, 2, 4, 4, 4, 2, 3, 2),
+            accentColor = 0xFF5A95E8.toInt()
+        ),
+        ProgressionPreset(
+            id = "ambient_dream",
+            title = "AMBIENT DREAM",
+            vibe = "Sus4 / Maj7",
+            roots = intArrayOf(5, 6, 8, 4, 7, 8, 9, 6),
+            types = intArrayOf(3, 7, 4, 3, 4, 7, 4, 0),
+            accentColor = 0xFF38B5A0.toInt()
+        ),
+        ProgressionPreset(
+            id = "cinematic_minor",
+            title = "CINEMATIC",
+            vibe = "Epic Minor",
+            roots = intArrayOf(5, 1, 2, 3, 4, 6, 1, 6),
+            types = intArrayOf(1, 0, 0, 0, 1, 2, 3, 0),
+            accentColor = 0xFFE0567E.toInt()
+        )
+    )
 }

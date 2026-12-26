@@ -147,4 +147,19 @@ class MusicTheoryTest {
         val singleF = MusicTheory.detectChordFromMidiNotes(held, fallbackTypeIdx = 1)
         assertEquals("Fm", MusicTheory.getChordSymbol(singleF ushr 4, singleF and 0x0F))
     }
+
+    @Test
+    fun popularProgressionsHaveValidIndicesAndChordPreviews() {
+        assertEquals(12, MusicTheory.POPULAR_PROGRESSIONS.size)
+        for (preset in MusicTheory.POPULAR_PROGRESSIONS) {
+            assertEquals("Progression ${preset.id} must have 8 roots", 8, preset.roots.size)
+            assertEquals("Progression ${preset.id} must have 8 types", 8, preset.types.size)
+            for (i in 0 until 8) {
+                assertTrue(preset.roots[i] in 0 until MusicTheory.NUM_ROOTS)
+                assertTrue(preset.types[i] in 0 until MusicTheory.NUM_CHORD_TYPES)
+            }
+            assertTrue(preset.chordPreview().isNotBlank())
+        }
+        assertEquals("C · G · Am · F", MusicTheory.POPULAR_PROGRESSIONS[0].chordPreview())
+    }
 }

@@ -12,8 +12,20 @@ android {
         applicationId = "com.omnilab.touch"
         minSdk = 21
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.2.0"
+    }
+
+    signingConfigs {
+        create("consistentRelease") {
+            val envPath = System.getenv("OMNITOUCH_KEYSTORE_PATH")
+            storeFile = if (!envPath.isNullOrBlank()) file(envPath) else file("signing/omnitouch-signing.jks")
+            storePassword = System.getenv("OMNITOUCH_KEYSTORE_PASS") ?: "omnitouch2026"
+            keyAlias = System.getenv("OMNITOUCH_KEY_ALIAS") ?: "omnitouch"
+            keyPassword = System.getenv("OMNITOUCH_KEY_PASS") ?: "omnitouch2026"
+            enableV1Signing = true
+            enableV2Signing = true
+        }
     }
 
     buildTypes {
@@ -24,8 +36,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Sign release with debug config so the user can install the optimized APK immediately
-            signingConfig = signingConfigs.getByName("debug")
+            // Consistent project signing certificate across local & CI builds so Android updates in-place without uninstalling
+            signingConfig = signingConfigs.getByName("consistentRelease")
         }
         debug {
             isMinifyEnabled = false

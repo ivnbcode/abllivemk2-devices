@@ -6,10 +6,11 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# Local SDK / keystore configuration
+# Local SDK / private keystore configuration
 local.properties
 *.jks
 *.keystore
+!app/signing/omnitouch-signing.jks
 
 # Android Studio / IntelliJ IDEA
 .idea/

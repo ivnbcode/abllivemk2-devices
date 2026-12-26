@@ -1,8 +1,8 @@
-# OMNI-TOUCH MkII (`v2.1.0`) — Omnichord Nativo Pro para Android
+# OMNI-TOUCH MkII (`v2.2.0`) — Omnichord Nativo Pro para Android
 
 Aplicación nativa de Android (**Kotlin puro + AudioTrack PCM de baja latencia + Canvas multitouch + MIDI bidireccional BLE/USB**) inspirada en el mítico **Suzuki Omnichord (OM-27 / OM-84)**, diseñada para teléfonos y tablets Android (`Android 5.0 / API 21` hasta `Android 15 / API 35`).
 
-Funciona tanto como **instrumento autónomo con síntesis DSP de ultra-baja latencia, ritmos vintage con Bitcrush/Fuzz y grabador WAV estéreo**, como **controlador y receptor MIDI bidireccional** para **Ableton Live** y teclados USB-OTG/BLE — manteniendo **0 dependencias externas en runtime** y un APK ultracompacto (**< 100 KB**).
+Funciona tanto como **instrumento autónomo con síntesis DSP de ultra-baja latencia, ritmos vintage con Bitcrush/Fuzz y grabador WAV estéreo**, como **controlador y receptor MIDI bidireccional** para **Ableton Live** y teclados USB-OTG/BLE — manteniendo **0 dependencias externas en runtime** y un APK ultracompacto (**~100 KB**).
 
 ---
 
@@ -19,15 +19,15 @@ Funciona tanto como **instrumento autónomo con síntesis DSP de ultra-baja late
 
 ---
 
-## Instalación rápida (APK listo para usar)
+## Instalación y actualizaciones in-app (sin desinstalar)
 
 1. Descarga el APK desde [**Releases de GitHub**](https://github.com/ivnbcode/abllivemk2-devices/releases/latest) o directamente [**`OMNI-TOUCH_MkII_Android.apk`**](./OMNI-TOUCH_MkII_Android.apk).
 2. Instala el paquete `com.omnilab.touch` en tu teléfono o tablet Android (`API 21 – 35`).
-3. Cuando salgan nuevas versiones, puedes comprobar y descargar la actualización dentro de la app en **`MENÚ` → `⚙ APP` → `Buscar actualización`**.
+3. A partir de **`v2.2.0`**, todos los APK (locales y de GitHub Releases) comparten el mismo certificado de firma persistente y la app descarga e invoca el **instalador nativo de Android directamente desde `MENÚ` → `⚙ APP` → `Buscar actualización`** conservando tus bancos de acordes y ajustes sin necesidad de desinstalar.
 
 ---
 
-## Características principales (`v2.1.0`)
+## Características principales (`v2.2.0`)
 
 ### 1. Motor de Síntesis PCM y Ritmos Vintage (`OmnichordSynthEngine.kt` + `RhythmVintageFx.kt`)
 - **4 Voces / Timbres *Sonic Strings***: `OM-84 HARP`, `CELESTA`, `ANALOG PAD` y `8-BIT CHIP` con 16 cuerdas polifónicas y panorama estéreo.
@@ -48,10 +48,11 @@ Funciona tanto como **instrumento autónomo con síntesis DSP de ultra-baja late
 - **Entrada MIDI (USB-OTG y BLE MIDI)**: conecta un teclado MIDI externo (p. ej. **Arturia MiniLab MkII**) para detectar acordes en tiempo real mientras rasgueas las *Sonic Strings* en pantalla.
 - **Salida BLE MIDI 1.0 y USB MIDI** con **canales configurables (`CH 1–16`)** para Arpa y Acorde, **`CC 64` (Sustain)**, **`CC 74` (Brillo/Cutoff)**, **Pitch Bend 14-bit**, **MIDI Clock (`24 PPQN`)**, modo **`SOLO MIDI (0% CPU)`**, **LED de actividad MIDI** y **`MIDI PANIC (CC 123)`**.
 
-### 3. Ergonomía Multitouch y Actualización In-App
-- **4 Bancos × 8 Pads (32 memorias rápidas)** persistidas (`B1–B4`) + matriz en Círculo de Quintas de **48/96 acordes** + **respuesta háptica** opcional.
-- **3 Temas visuales** (`OM-84 VINTAGE`, `DARK STUDIO`, `STAGE CONTRAST`) y **layout adaptable** Horizontal/Vertical con cambio instantáneo (`↻`) sin cortar el audio.
-- **Actualizador integrado (`AppUpdateChecker.kt`)**: consulta `version.json` y *GitHub Releases* bajo demanda y descarga el nuevo APK con un toque.
+### 3. Ergonomía Multitouch, Progresiones Populares y Háptica Pro
+- **Zona de Memoria más amplia y accesible**: barra inferior más alta (`56dp` en teléfono / `70dp` en tablet), pads numerados (`1–8`) con código de color por familia de acorde y deslizamiento continuo entre pads.
+- **Selector de 12 Progresiones Populares (`♫ B1`)**: carga con un toque en cualquiera de los 4 bancos (`B1–B4`) progresiones listas para tocar (*Pop Classic, 50s Doo-Wop, Jazz ii–V–I, Lo-Fi Chill, Synthwave 80s, Andaluza, Bossa Nova, Blues 12-Bar, Canon/Balada, City Pop, Ambient Dream, Cinematic*).
+- **Motor Háptico Táctil (`HapticFeedbackEngine.kt`)**: 3 niveles de intensidad (`SUAVE`, `MEDIO`, `FUERTE` + `OFF`) con perfiles físicos diferenciados para el rasgueo de cuerdas (sensible a velocidad y registro grave/agudo), pulsación de acordes y acciones críticas (`STOP`, `REC`, `PANIC`).
+- **Actualizador nativo integrado (`AppUpdateChecker.kt` + `ApkFileProvider.kt`)**: descarga el APK dentro de la app con barra de progreso y abre el instalador del sistema para actualizar sin desinstalar.
 
 ---
 

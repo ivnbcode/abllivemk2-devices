@@ -3,20 +3,24 @@ package com.omnilab.touch.update
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import java.io.BufferedInputStream
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Lightweight, zero-dependency In-App Update Checker for OMNI-TOUCH MkII.
+ * Lightweight, zero-dependency In-App Update Checker & Direct APK Downloader for OMNI-TOUCH MkII.
  *
  * Checks the repository's version manifest (`version.json` on `main`) and GitHub Releases API
- * strictly on user request, keeping 0 background network overhead and adding virtually no APK size.
+ * strictly on user request, downloads the updated APK directly into app cache with progress,
+ * and launches Android's native PackageInstaller via [ApkFileProvider].
  */
 class AppUpdateChecker(
-    context: Context,
+    private val context: Context,
     private val onStatusChanged: () -> Unit
 ) {
 
@@ -25,6 +29,8 @@ class AppUpdateChecker(
         CHECKING,
         UP_TO_DATE,
         UPDATE_AVAILABLE,
+        DOWNLOADING,
+        READY_TO_INSTALL,
         ERROR
     }
 
@@ -37,8 +43,8 @@ class AppUpdateChecker(
     )
 
     companion object {
-        const val FALLBACK_VERSION_CODE = 5
-        const val FALLBACK_VERSION_NAME = "2.1.0"
+        const val FALLBACK_VERSION_CODE = 6
+        const val FALLBACK_VERSION_NAME = "2.2.0"
 
         const val REPO_URL = "https://github.com/ivnbcode/abllivemk2-devices"
         const val DEFAULT_APK_URL =
@@ -172,12 +178,14 @@ class AppUpdateChecker(
         private set
     @Volatile var statusMessage: String = "Toca 'Buscar actualización' para verificar GitHub"
         private set
-    @Volatile var detailMessage: String = "v$FALLBACK_VERSION_NAME: 4 voces, STOP rápido, háptica y actualizador"
+    @Volatile var detailMessage: String = "v$FALLBACK_VERSION_NAME: firma fija in-place, háptica Pro y 12 progresiones"
         private set
     @Volatile var latestUpdate: UpdateInfo? = null
         private set
+    @Volatile var downloadProgress: Int = 0
+        private set
 
-    private val checkingInFlight = AtomicBoolean(false)
+    private val busyFlag = AtomicBoolean(false)
 
     init {
         var resolvedCode = FALLBACK_VERSION_CODE
@@ -205,7 +213,7 @@ class AppUpdateChecker(
 
     fun getActionDownloadUrl(): String {
         val remote = latestUpdate
-        return if (status == UpdateStatus.UPDATE_AVAILABLE && remote != null) {
+        return if ((status == UpdateStatus.UPDATE_AVAILABLE || status == UpdateStatus.READY_TO_INSTALL) && remote != null) {
             remote.apkUrl
         } else {
             remote?.releaseUrl ?: REPO_URL
@@ -213,9 +221,10 @@ class AppUpdateChecker(
     }
 
     fun checkForUpdates() {
-        if (!checkingInFlight.compareAndSet(false, true)) return
+        if (!busyFlag.compareAndSet(false, true)) return
 
         status = UpdateStatus.CHECKING
+        downloadProgress = 0
         statusMessage = "Consultando GitHub..."
         detailMessage = "Verificando versión más reciente de OMNI-TOUCH MkII"
         onStatusChanged()
@@ -239,7 +248,7 @@ class AppUpdateChecker(
                         status = UpdateStatus.UPDATE_AVAILABLE
                         statusMessage = "¡Nueva versión disponible: v${newest.versionName}!"
                         detailMessage = newest.changelog.ifBlank {
-                            "Toca 'Descargar APK' para instalar la actualización"
+                            "Toca 'Instalar actualización' para actualizar sin desinstalar"
                         }
                     } else {
                         status = UpdateStatus.UP_TO_DATE
@@ -254,13 +263,142 @@ class AppUpdateChecker(
                 statusMessage = "Error al comprobar actualizaciones"
                 detailMessage = "Verifica tu conexión a internet"
             } finally {
-                checkingInFlight.set(false)
+                busyFlag.set(false)
                 onStatusChanged()
             }
         }, "OmniUpdateCheck").apply {
             isDaemon = true
             start()
         }
+    }
+
+    /**
+     * Downloads the update APK directly into app cache and invokes [onApkReady] to launch
+     * Android's native PackageInstaller in-place (preserving user data & saved chord banks).
+     */
+    fun downloadAndInstallUpdate(
+        onApkReady: (File) -> Unit,
+        onFallbackBrowser: (String) -> Unit
+    ) {
+        val targetUrl = getActionDownloadUrl()
+        if (status != UpdateStatus.UPDATE_AVAILABLE && status != UpdateStatus.READY_TO_INSTALL) {
+            onFallbackBrowser(targetUrl)
+            return
+        }
+        if (!busyFlag.compareAndSet(false, true)) return
+
+        status = UpdateStatus.DOWNLOADING
+        downloadProgress = 0
+        statusMessage = "Descargando actualización..."
+        detailMessage = "Preparando instalador nativo Android (conserva tus acordes)"
+        onStatusChanged()
+
+        Thread({
+            val destFile = ApkFileProvider.getUpdateApkFile(context)
+            val tmpFile = File(destFile.parentFile, "update_download.tmp")
+            var success = false
+            try {
+                success = downloadFileWithRedirects(targetUrl, tmpFile)
+                if (success && isValidApkArchive(tmpFile)) {
+                    if (destFile.exists()) destFile.delete()
+                    if (!tmpFile.renameTo(destFile)) {
+                        tmpFile.copyTo(destFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    status = UpdateStatus.READY_TO_INSTALL
+                    downloadProgress = 100
+                    statusMessage = "Descarga completa — abriendo instalador..."
+                    detailMessage = "Confirma 'Actualizar' en el diálogo de Android"
+                    onStatusChanged()
+                    onApkReady(destFile)
+                } else {
+                    tmpFile.delete()
+                    status = UpdateStatus.UPDATE_AVAILABLE
+                    statusMessage = "No se pudo descargar directo; abriendo navegador..."
+                    onStatusChanged()
+                    onFallbackBrowser(targetUrl)
+                }
+            } catch (_: Exception) {
+                tmpFile.delete()
+                status = UpdateStatus.UPDATE_AVAILABLE
+                statusMessage = "Error de descarga directa; abriendo navegador..."
+                onStatusChanged()
+                onFallbackBrowser(targetUrl)
+            } finally {
+                busyFlag.set(false)
+                onStatusChanged()
+            }
+        }, "OmniApkDownload").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun isValidApkArchive(file: File): Boolean {
+        if (!file.exists() || file.length() < 16_384L) return false
+        return try {
+            file.inputStream().use { input ->
+                val b0 = input.read()
+                val b1 = input.read()
+                b0 == 0x50 && b1 == 0x4B // 'P', 'K' ZIP/APK magic bytes
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun downloadFileWithRedirects(initialUrl: String, destFile: File): Boolean {
+        var currentUrl = initialUrl
+        var redirects = 0
+        while (redirects < 6) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 20_000
+                    setRequestProperty("User-Agent", "OMNI-TOUCH-MkII/$currentVersionName (Android)")
+                }
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location") ?: return false
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) return false
+
+                val totalBytes = conn.contentLengthLong
+                var downloaded = 0L
+                var lastPct = -1
+                val buf = ByteArray(8192)
+                BufferedInputStream(conn.inputStream, 16384).use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0L) {
+                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct && (pct - lastPct >= 5 || pct == 100)) {
+                                    lastPct = pct
+                                    downloadProgress = pct
+                                    statusMessage = "Descargando actualización... $pct%"
+                                    onStatusChanged()
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                return downloaded > 0L
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return false
     }
 
     private fun httpGetText(urlStr: String): String? {
