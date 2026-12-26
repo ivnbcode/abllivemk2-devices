@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import com.omnilab.touch.audio.ChordStrumSequencer
 import com.omnilab.touch.audio.MusicTheory
 import com.omnilab.touch.audio.OmnichordSynthEngine
 import com.omnilab.touch.audio.RhythmVintageFx
@@ -23,12 +24,13 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Hardware-accelerated, zero-allocation Multi-Touch Custom View for OMNI-TOUCH MkII (v2.0).
+ * Hardware-accelerated, zero-allocation Multi-Touch Custom View for OMNI-TOUCH MkII (v2.3).
  *
  * Adapts automatically to Phone Landscape, Tablet Landscape, and Phone/Tablet Portrait.
  * Supports:
  * - 4 selectable Sonic Strings timbres, OM-84 Auto-Bass, Transpose (-6..+6), and Horizontal Pitch Bend
  * - 4 Memory Banks x 8 Quick Chord Pads (32 presets), 48/96 Chord Matrix, BPM Arpeggiator & Directional Auto-Strum
+ * - Programmable 4/8-Step Chord & Strum Sequencer with per-step strum patterns and beat durations
  * - Lock-free 16-bit Stereo WAV Recording, 3 Studio Visual Themes, and Bidirectional BLE/USB MIDI (TX + RX)
  * - Built-in On-Demand In-App Update Checker
  */
@@ -57,12 +59,15 @@ class OmnichordInstrumentView(
     // Musical & UI State
     private var activeRootIdx: Int = 5 // C (index 5 in Circle of Fifths)
     private var activeTypeIdx: Int = 0 // Major
+    private var lastManualRootIdx: Int = 5
+    private var lastManualTypeIdx: Int = 0
     private var baseOctave: Int = 3
     private var transposeSemitones: Int = 0 // -6..+6
     private var chordHoldLatch: Boolean = true
     private var showExtendedChords: Boolean = false
     private var showSynthDrawer: Boolean = false
     private var showProgressionPicker: Boolean = false
+    private var showSequencerModal: Boolean = false
     private var drawerTab: Int = 0 // 0 = SÍNTESIS, 1 = MIDI, 2 = PRO, 3 = APP
     private var assigningPadMode: Boolean = false
     private var localAudioEnabled: Boolean = true
@@ -72,6 +77,7 @@ class OmnichordInstrumentView(
     private var themeIndex: Int = 0
     private var theme: OmnichordTheme = OmnichordTheme.DARK_STUDIO
     private val haptics = HapticFeedbackEngine(context)
+    private val sequencer = ChordStrumSequencer()
 
     // Pre-allocated audio & MIDI frequency/note arrays
     private val stringMidiNotes = IntArray(MusicTheory.NUM_STRINGS)
@@ -151,7 +157,27 @@ class OmnichordInstrumentView(
     private val strumSurfaceRect = RectF()
     private val stringRects = Array(MusicTheory.NUM_STRINGS) { RectF() }
     private val btnAutoStrumRect = RectF()
+    private val btnSequencerRect = RectF()
     private val btnStopSustainedRect = RectF()
+
+    // Chord & Strum Sequencer Modal Rectangles
+    private val seqModalRect = RectF()
+    private val seqPlayBtnRect = RectF()
+    private val seqLenBtnRect = RectF()
+    private val seqImportBankRect = RectF()
+    private val seqBpmMinusRect = RectF()
+    private val seqBpmPlusRect = RectF()
+    private val seqCloseBtnRect = RectF()
+    private val seqStepRects = Array(ChordStrumSequencer.MAX_STEPS) { RectF() }
+    private val seqEditorBoxRect = RectF()
+    private val seqRootPrevRect = RectF()
+    private val seqRootNextRect = RectF()
+    private val seqTypeBtnRect = RectF()
+    private val seqUseCurrentRect = RectF()
+    private val seqStrumBtnRect = RectF()
+    private val seqBeatsBtnRect = RectF()
+    private val seqGlobalStyleRect = RectF()
+    private val seqPreviewStepRect = RectF()
 
     // Collapsible 4-Tab Drawer Overlay Rectangles
     private val synthDrawerRect = RectF()
@@ -254,11 +280,12 @@ class OmnichordInstrumentView(
     }
 
     /**
-     * Stops sustained Chord Hold, rhythm box, auto-strum, arpeggiator, pitch bend, and MIDI notes immediately.
+     * Stops sustained Chord Hold, rhythm box, auto-strum, arpeggiator, sequencer, pitch bend, and MIDI notes immediately.
      */
     fun stopSustainedPlayback() {
         autoStrumActive = false
         arpMode = 0
+        sequencer.stop()
         currentPitchBendNorm = 0f
         synth.stopAllSustained()
         midi.setMidiClockState(false, synth.rhythmBpm)
@@ -285,6 +312,8 @@ class OmnichordInstrumentView(
         }
         activeRootIdx = preset.roots[0]
         activeTypeIdx = preset.types[0]
+        lastManualRootIdx = activeRootIdx
+        lastManualTypeIdx = activeTypeIdx
         saveQuickPads()
         saveSynthPrefs()
         recalculateChordAudio(triggerPad = false)
@@ -301,6 +330,8 @@ class OmnichordInstrumentView(
     private fun loadSavedState() {
         activeRootIdx = prefs.getInt("rootIdx", 5).coerceIn(0, 11)
         activeTypeIdx = prefs.getInt("typeIdx", 0).coerceIn(0, 7)
+        lastManualRootIdx = activeRootIdx
+        lastManualTypeIdx = activeTypeIdx
         chordHoldLatch = prefs.getBoolean("chordHoldLatch", true)
         synth.chordPadEnabled = prefs.getBoolean("organEnabled", true)
         synth.harpVolume = prefs.getFloat("harpVol", 0.85f)
@@ -336,6 +367,7 @@ class OmnichordInstrumentView(
             quickPadRoots[i] = prefs.getInt(keyR, quickPadRoots[i]).coerceIn(0, 11)
             quickPadTypes[i] = prefs.getInt(keyT, quickPadTypes[i]).coerceIn(0, 7)
         }
+        sequencer.deserialize(prefs.getString("chordStrumSeq", null))
     }
 
     private fun saveQuickPads() {
@@ -347,6 +379,10 @@ class OmnichordInstrumentView(
             ed.putInt(keyT, quickPadTypes[i])
         }
         ed.apply()
+    }
+
+    private fun saveSequencerState() {
+        prefs.edit().putString("chordStrumSeq", sequencer.serialize()).apply()
     }
 
     private fun saveSynthPrefs() {
@@ -379,6 +415,7 @@ class OmnichordInstrumentView(
             .putInt("autoStrumMode", autoStrumMode)
             .putInt("activeBank", activeBank)
             .putInt("themeIndex", themeIndex)
+            .putString("chordStrumSeq", sequencer.serialize())
             .apply()
     }
 
@@ -463,6 +500,85 @@ class OmnichordInstrumentView(
 
         layoutDrawerInternal(w, h)
         layoutProgressionPickerInternal(w, h)
+        layoutSequencerModalInternal(w, h)
+    }
+
+    private fun layoutSequencerModalInternal(w: Float, h: Float) {
+        val modalW = min(w - 14f * dp, if (isTablet) 680f * dp else w * 0.97f)
+        val modalH = min(h - 12f * dp, if (isTablet) 460f * dp else h * 0.94f)
+        val mx = (w - modalW) * 0.5f
+        val my = (h - modalH) * 0.5f
+        seqModalRect.set(mx, my, mx + modalW, my + modalH)
+
+        val p = 6f * dp
+        val headerTop = seqModalRect.top + p
+        val headerBot = seqModalRect.top + (if (isTablet) 42f * dp else 36f * dp)
+        val closeW = if (isTablet) 52f * dp else 38f * dp
+        seqCloseBtnRect.set(seqModalRect.right - closeW - p, headerTop, seqModalRect.right - p, headerBot)
+
+        // Header controls: [PLAY] [4/8 PASOS] [📥 B1] [- BPM +] [✕]
+        val availW = seqCloseBtnRect.left - seqModalRect.left - p * 6f
+        val playW = availW * 0.27f
+        val lenW = availW * 0.21f
+        val importW = availW * 0.22f
+        val bpmEachW = (availW - playW - lenW - importW) * 0.5f
+
+        var hx = seqModalRect.left + p
+        seqPlayBtnRect.set(hx, headerTop, hx + playW, headerBot); hx += playW + p
+        seqLenBtnRect.set(hx, headerTop, hx + lenW, headerBot); hx += lenW + p
+        seqImportBankRect.set(hx, headerTop, hx + importW, headerBot); hx += importW + p
+        seqBpmMinusRect.set(hx, headerTop, hx + bpmEachW, headerBot); hx += bpmEachW + p
+        seqBpmPlusRect.set(hx, headerTop, seqCloseBtnRect.left - p, headerBot)
+
+        val bodyTop = headerBot + p
+        val bodyBottom = seqModalRect.bottom - p
+        val bodyH = bodyBottom - bodyTop
+
+        // Upper section: 8 Step Cards (1x8 in wide landscape, 2x4 in portrait/narrow)
+        val useSingleRow = isLandscape && modalW >= 500f * dp
+        val stepsH = (bodyH * (if (useSingleRow) 0.44f else 0.52f)).coerceAtLeast(72f * dp)
+        val stepsBottom = bodyTop + stepsH
+        val cols = if (useSingleRow) 8 else 4
+        val rows = if (useSingleRow) 1 else 2
+        val gridLeft = seqModalRect.left + p
+        val gridW = seqModalRect.width() - p * 2f
+        val cellW = (gridW - p * (cols - 1)) / cols
+        val cellH = (stepsH - p * (rows - 1)) / rows
+
+        for (i in 0 until ChordStrumSequencer.MAX_STEPS) {
+            val col = i % cols
+            val row = i / cols
+            val cx = gridLeft + col * (cellW + p)
+            val cy = bodyTop + row * (cellH + p)
+            seqStepRects[i].set(cx, cy, cx + cellW, cy + cellH)
+        }
+
+        // Lower section: Selected Step Editor Box (Title + 2 rows of 4 controls)
+        seqEditorBoxRect.set(seqModalRect.left + p, stepsBottom + p, seqModalRect.right - p, bodyBottom)
+        val edPad = 6f * dp
+        val titleH = if (isTablet) 22f * dp else 18f * dp
+        val edTop = seqEditorBoxRect.top + titleH + 4f * dp
+        val edBot = seqEditorBoxRect.bottom - edPad
+        val rowGap = 6f * dp
+        val edRowH = ((edBot - edTop - rowGap) * 0.5f).coerceAtLeast(28f * dp)
+        val edLeft = seqEditorBoxRect.left + edPad
+        val edInnerW = seqEditorBoxRect.width() - edPad * 2f
+
+        // Row 1: [◀ RAÍZ] [RAÍZ ▶] [TIPO] [📌 USAR]
+        val r1BtnW = (edInnerW - edPad * 3f) / 4f
+        var rx = edLeft
+        seqRootPrevRect.set(rx, edTop, rx + r1BtnW, edTop + edRowH); rx += r1BtnW + edPad
+        seqRootNextRect.set(rx, edTop, rx + r1BtnW, edTop + edRowH); rx += r1BtnW + edPad
+        seqTypeBtnRect.set(rx, edTop, rx + r1BtnW, edTop + edRowH); rx += r1BtnW + edPad
+        seqUseCurrentRect.set(rx, edTop, seqEditorBoxRect.right - edPad, edTop + edRowH)
+
+        // Row 2: [⚡ RASGUEO] [⏱ DURACIÓN] [✨ ESTILO] [▶ PROBAR]
+        val r2Top = edTop + edRowH + rowGap
+        var sx = edLeft
+        seqStrumBtnRect.set(sx, r2Top, sx + r1BtnW, edBot); sx += r1BtnW + edPad
+        seqBeatsBtnRect.set(sx, r2Top, sx + r1BtnW, edBot); sx += r1BtnW + edPad
+        seqGlobalStyleRect.set(sx, r2Top, sx + r1BtnW, edBot); sx += r1BtnW + edPad
+        seqPreviewStepRect.set(sx, r2Top, seqEditorBoxRect.right - edPad, edBot)
     }
 
     private fun layoutProgressionPickerInternal(w: Float, h: Float) {
@@ -707,18 +823,29 @@ class OmnichordInstrumentView(
         val footerTop = strumHousingRect.bottom - footerH
         val footerBot = strumHousingRect.bottom - p
         val footerInnerW = strumHousingRect.width() - p * 2f
-        val stopW = (footerInnerW * 0.30f).coerceIn(58f * dp, 96f * dp)
+        val gap = 4f * dp
+        val availFooterW = (footerInnerW - gap * 2f).coerceAtLeast(60f * dp)
+        val stopW = (availFooterW * 0.27f).coerceIn(48f * dp, 86f * dp)
+        val seqW = (availFooterW * 0.33f).coerceIn(54f * dp, 110f * dp)
+        val strumBtnW = (availFooterW - stopW - seqW).coerceAtLeast(50f * dp)
 
-        btnStopSustainedRect.set(
-            strumHousingRect.right - p - stopW,
+        val leftX = strumHousingRect.left + p
+        btnAutoStrumRect.set(
+            leftX,
             footerTop,
-            strumHousingRect.right - p,
+            leftX + strumBtnW,
             footerBot
         )
-        btnAutoStrumRect.set(
-            strumHousingRect.left + p,
+        btnSequencerRect.set(
+            btnAutoStrumRect.right + gap,
             footerTop,
-            btnStopSustainedRect.left - p,
+            btnAutoStrumRect.right + gap + seqW,
+            footerBot
+        )
+        btnStopSustainedRect.set(
+            btnSequencerRect.right + gap,
+            footerTop,
+            strumHousingRect.right - p,
             footerBot
         )
 
@@ -804,6 +931,21 @@ class OmnichordInstrumentView(
             needsNextFrame = true
         }
 
+        // Programmable Chord & Strum Sequencer (loop + single-step preview sweeps)
+        val seqActive = sequencer.tick(
+            nowMs = now,
+            bpm = synth.rhythmBpm,
+            onChordChanged = { _, rIdx, tIdx, gateOn ->
+                applySequencerChord(rIdx, tIdx, gateOn)
+            },
+            onPluckString = { strIdx, vel ->
+                triggerSonicString(strIdx, vel, withHaptics = false)
+            }
+        )
+        if (seqActive) {
+            needsNextFrame = true
+        }
+
         // Background Chassis
         canvas.drawColor(theme.chassisBg)
 
@@ -821,8 +963,10 @@ class OmnichordInstrumentView(
             needsNextFrame = true
         }
 
-        // 5. Collapsible 4-Tab Drawer or Popular Progressions Picker
-        if (showProgressionPicker) {
+        // 5. Overlays: Sequencer Modal, Popular Progressions Picker, or 4-Tab Drawer
+        if (showSequencerModal) {
+            drawSequencerModal(canvas)
+        } else if (showProgressionPicker) {
             drawProgressionPicker(canvas)
         } else if (showSynthDrawer) {
             drawDrawer(canvas)
@@ -1253,6 +1397,185 @@ class OmnichordInstrumentView(
         borderPaint.color = theme.borderColor
     }
 
+    private fun applySequencerChord(rootIdx: Int, typeIdx: Int, gateOn: Boolean) {
+        activeRootIdx = rootIdx.coerceIn(0, MusicTheory.NUM_ROOTS - 1)
+        activeTypeIdx = typeIdx.coerceIn(0, MusicTheory.NUM_CHORD_TYPES - 1)
+        val rootSemitone = MusicTheory.DISPLAY_ROOTS[activeRootIdx].semitone
+        synth.activeRootSemitone = rootSemitone
+        synth.activeChordTypeIdx = activeTypeIdx
+        synth.transposeSemitones = transposeSemitones
+
+        MusicTheory.fillStrumPlateNotes(
+            rootSemitone = rootSemitone,
+            chordTypeIdx = activeTypeIdx,
+            baseOctave = baseOctave,
+            outMidi = stringMidiNotes,
+            outFreqs = stringFreqs,
+            transposeSemitones = transposeSemitones
+        )
+        activePadVoiceCount = MusicTheory.fillChordVoicingFreqs(
+            rootSemitone = rootSemitone,
+            chordTypeIdx = activeTypeIdx,
+            outFreqs = padVoicingFreqs,
+            outMidi = padVoicingMidi,
+            transposeSemitones = transposeSemitones
+        )
+        synth.updateChordPad(padVoicingFreqs, activePadVoiceCount, gateOn)
+        midi.updateChordNotes(padVoicingMidi, activePadVoiceCount, gateOn)
+    }
+
+    private fun drawSequencerModal(canvas: Canvas) {
+        // Dim backdrop
+        buttonPaint.color = 0xCC070605.toInt()
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), buttonPaint)
+
+        // Modal Card
+        panelPaint.color = theme.drawerCardBg
+        canvas.drawRoundRect(seqModalRect, 12f * dp, 12f * dp, panelPaint)
+        borderPaint.color = if (sequencer.isPlaying) 0xFF52C466.toInt() else 0xFF42B8D4.toInt()
+        canvas.drawRoundRect(seqModalRect, 12f * dp, 12f * dp, borderPaint)
+        borderPaint.color = theme.borderColor
+
+        // Header controls: [PLAY] [4/8 PASOS] [📥 B1] [- BPM] [+ BPM] [✕]
+        val playLabel = if (sequencer.isPlaying) "⏸ PAUSA" else "▶ PLAY SEQ"
+        drawToggleBtn(canvas, seqPlayBtnRect, playLabel, sequencer.isPlaying, 0xFF52C466.toInt())
+        drawToggleBtn(canvas, seqLenBtnRect, "${sequencer.stepCount} PASOS", sequencer.stepCount == 8, 0xFF5A95E8.toInt())
+        drawToggleBtn(canvas, seqImportBankRect, "📥 BANCO B${activeBank + 1}", false, 0xFFD9A738.toInt())
+        val bpmInt = synth.rhythmBpm.toInt()
+        drawToggleBtn(canvas, seqBpmMinusRect, "− ${bpmInt}", false, 0xFF42B8D4.toInt())
+        drawToggleBtn(canvas, seqBpmPlusRect, "${bpmInt} +", false, 0xFF42B8D4.toInt())
+        drawToggleBtn(canvas, seqCloseBtnRect, "✕", true, 0xFFE86A38.toInt())
+
+        // 8 Step Cards
+        for (i in 0 until ChordStrumSequencer.MAX_STEPS) {
+            val rect = seqStepRects[i]
+            val step = sequencer.steps[i]
+            val inLoop = i < sequencer.stepCount
+            val isSelected = i == sequencer.selectedStep
+            val isPlayingNow = sequencer.isPlaying && i == sequencer.currentPlayStep
+            val isMuted = step.strumPattern == ChordStrumSequencer.STRUM_MUTE
+            val typeDef = MusicTheory.CHORD_TYPES[step.typeIdx.coerceIn(0, MusicTheory.NUM_CHORD_TYPES - 1)]
+
+            buttonPaint.color = when {
+                isPlayingNow -> 0xFF1F422D.toInt()
+                !inLoop -> 0xFF12100E.toInt()
+                isMuted -> 0xFF1F1818.toInt()
+                isSelected -> 0xFF28231D.toInt()
+                else -> 0xFF1A1714.toInt()
+            }
+            canvas.drawRoundRect(rect, 7f * dp, 7f * dp, buttonPaint)
+
+            // Colored top bar indicating chord family (or green when playhead is here)
+            tempRect.set(rect.left + 4f * dp, rect.top + 3f * dp, rect.right - 4f * dp, rect.top + 6.5f * dp)
+            buttonPaint.color = when {
+                isPlayingNow -> 0xFF52FF9A.toInt()
+                !inLoop -> 0xFF3A3530.toInt()
+                isMuted -> 0xFFE0567E.toInt()
+                else -> typeDef.badgeColor
+            }
+            canvas.drawRoundRect(tempRect, 2f * dp, 2f * dp, buttonPaint)
+
+            borderPaint.color = when {
+                isSelected -> Color.WHITE
+                isPlayingNow -> 0xFF52FF9A.toInt()
+                !inLoop -> 0xFF2E2A26.toInt()
+                else -> typeDef.badgeColor and 0x99FFFFFF.toInt()
+            }
+            canvas.drawRoundRect(rect, 7f * dp, 7f * dp, borderPaint)
+
+            // Top-left step index & top-right beat count
+            val metaSize = (rect.height() * 0.15f).coerceIn(7.5f * dp, 10.5f * dp)
+            textMonoPaint.textSize = metaSize
+            textMonoPaint.color = if (inLoop) 0xFFD9C7A3.toInt() else 0xFF5A534B.toInt()
+            textMonoPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText("${i + 1}", rect.left + 5f * dp, rect.top + metaSize + 8f * dp, textMonoPaint)
+
+            textMonoPaint.textAlign = Paint.Align.RIGHT
+            textMonoPaint.color = if (isPlayingNow) 0xFF52FF9A.toInt() else if (inLoop) 0xFF42B8D4.toInt() else 0xFF5A534B.toInt()
+            canvas.drawText("${step.beats}T", rect.right - 5f * dp, rect.top + metaSize + 8f * dp, textMonoPaint)
+
+            // Center: Chord Symbol (auto-fitted)
+            val chordLabel = if (isMuted) "—" else MusicTheory.getChordSymbol(step.rootIdx, step.typeIdx)
+            var chordTs = (rect.height() * 0.30f).coerceIn(11f * dp, 18f * dp)
+            textBoldPaint.textSize = chordTs
+            val maxW = (rect.width() - 8f * dp).coerceAtLeast(18f * dp)
+            val mw = textBoldPaint.measureText(chordLabel)
+            if (mw > maxW && mw > 0f) {
+                chordTs = (chordTs * (maxW / mw)).coerceAtLeast(8.5f * dp)
+                textBoldPaint.textSize = chordTs
+            }
+            textBoldPaint.color = when {
+                !inLoop -> 0xFF666058.toInt()
+                isMuted -> 0xFFE0567E.toInt()
+                else -> Color.WHITE
+            }
+            textBoldPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(chordLabel, rect.centerX(), rect.centerY() + chordTs * 0.25f, textBoldPaint)
+
+            // Bottom: Strum Pattern Short Name
+            val strumShort = ChordStrumSequencer.STRUM_SHORT_NAMES[step.strumPattern.coerceIn(0, ChordStrumSequencer.NUM_STRUM_PATTERNS - 1)]
+            var strumTs = (rect.height() * 0.16f).coerceIn(7.5f * dp, 11f * dp)
+            textMonoPaint.textSize = strumTs
+            val sw = textMonoPaint.measureText(strumShort)
+            if (sw > maxW && sw > 0f) {
+                strumTs = (strumTs * (maxW / sw)).coerceAtLeast(6.8f * dp)
+                textMonoPaint.textSize = strumTs
+            }
+            textMonoPaint.color = when {
+                !inLoop -> 0xFF55504A.toInt()
+                isMuted -> 0xFFE0567E.toInt()
+                step.strumPattern == ChordStrumSequencer.STRUM_HOLD -> 0xFFD9A738.toInt()
+                else -> 0xFF48F5C8.toInt()
+            }
+            textMonoPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(strumShort, rect.centerX(), rect.bottom - 6f * dp, textMonoPaint)
+        }
+
+        // Bottom Editor Box for Selected Step
+        val selIdx = sequencer.selectedStep
+        val selStep = sequencer.steps[selIdx]
+        val selChordFull = MusicTheory.getChordFullName(selStep.rootIdx, selStep.typeIdx)
+        val selRootName = MusicTheory.DISPLAY_ROOTS[selStep.rootIdx].name
+        val selTypeName = MusicTheory.CHORD_TYPES[selStep.typeIdx].fullName
+        val selStrumFull = ChordStrumSequencer.STRUM_FULL_NAMES[selStep.strumPattern]
+
+        oledBgPaint.color = 0xFF0E161C.toInt()
+        canvas.drawRoundRect(seqEditorBoxRect, 8f * dp, 8f * dp, oledBgPaint)
+        borderPaint.color = 0xFF2D5566.toInt()
+        canvas.drawRoundRect(seqEditorBoxRect, 8f * dp, 8f * dp, borderPaint)
+        borderPaint.color = theme.borderColor
+
+        textMonoPaint.color = 0xFF48F5C8.toInt()
+        textMonoPaint.textAlign = Paint.Align.LEFT
+        textMonoPaint.textSize = if (isTablet) 11.5f * dp else 9.5f * dp
+        drawClippedMonoLine(
+            canvas,
+            "PASO ${selIdx + 1}/${sequencer.stepCount}: $selChordFull · ${selStep.beats}T · $selStrumFull",
+            seqEditorBoxRect,
+            seqEditorBoxRect.top + (if (isTablet) 16f * dp else 14f * dp)
+        )
+
+        // Row 1: Chord Controls
+        drawToggleBtn(canvas, seqRootPrevRect, "◀ RAÍZ ($selRootName)", false, 0xFFE86A38.toInt())
+        drawToggleBtn(canvas, seqRootNextRect, "RAÍZ ($selRootName) ▶", false, 0xFFE86A38.toInt())
+        drawToggleBtn(canvas, seqTypeBtnRect, "TIPO: $selTypeName", true, MusicTheory.CHORD_TYPES[selStep.typeIdx].badgeColor)
+        val manualSym = MusicTheory.getChordSymbol(lastManualRootIdx, lastManualTypeIdx)
+        drawToggleBtn(canvas, seqUseCurrentRect, "📌 USAR $manualSym", false, 0xFF5A95E8.toInt())
+
+        // Row 2: Strum & Timing Controls
+        drawToggleBtn(
+            canvas,
+            seqStrumBtnRect,
+            "⚡ $selStrumFull",
+            selStep.strumPattern != ChordStrumSequencer.STRUM_MUTE,
+            0xFF48F5C8.toInt()
+        )
+        drawToggleBtn(canvas, seqBeatsBtnRect, "⏱ ${selStep.beats} TIEMPOS", selStep.beats != 4, 0xFFD9A738.toInt())
+        val styleName = ChordStrumSequencer.GLOBAL_STYLE_NAMES[sequencer.globalStyleIndex]
+        drawToggleBtn(canvas, seqGlobalStyleRect, "✨ TODOS: $styleName", false, 0xFF9E6BE8.toInt())
+        drawToggleBtn(canvas, seqPreviewStepRect, "▶ PROBAR PASO", true, 0xFF52C466.toInt())
+    }
+
     private fun drawStrumplate(canvas: Canvas, dt: Float): Boolean {
         var anyGlowing = false
 
@@ -1267,6 +1590,8 @@ class OmnichordInstrumentView(
         val voiceLabel = OmnichordSynthEngine.VOICE_NAMES[synth.voiceMode.coerceIn(0, 3)]
         val bendInfo = if (abs(currentPitchBendNorm) > 0.05f) {
             String.format(Locale.US, " · BEND %+.1f", currentPitchBendNorm * 2f)
+        } else if (sequencer.isPlaying) {
+            " · SEQ ${sequencer.currentPlayStep + 1}/${sequencer.stepCount}"
         } else if (arpMode > 0) {
             " · ${arpModeNames[arpMode]}"
         } else if (midi.isAnyMidiConnected) {
@@ -1350,7 +1675,20 @@ class OmnichordInstrumentView(
             0xFF48F5C8.toInt()
         )
 
-        val anySustained = synth.chordGateActive || synth.rhythmPatternIndex > 0 || autoStrumActive || arpMode > 0
+        val seqBtnLabel = if (sequencer.isPlaying) {
+            "▶ S${sequencer.currentPlayStep + 1}/${sequencer.stepCount}"
+        } else {
+            "🎼 SEQ"
+        }
+        drawToggleBtn(
+            canvas,
+            btnSequencerRect,
+            seqBtnLabel,
+            sequencer.isPlaying || showSequencerModal,
+            if (sequencer.isPlaying) 0xFF52C466.toInt() else 0xFF42B8D4.toInt()
+        )
+
+        val anySustained = synth.chordGateActive || synth.rhythmPatternIndex > 0 || autoStrumActive || arpMode > 0 || sequencer.isPlaying
         drawToggleBtn(
             canvas,
             btnStopSustainedRect,
@@ -1705,7 +2043,7 @@ class OmnichordInstrumentView(
                     activeMatrixPointers = 0
                     activeStrumPointers = 0
                     resetPitchBendIfActive()
-                    if (!chordHoldLatch) {
+                    if (!chordHoldLatch && !sequencer.isPlaying) {
                         synth.chordGateActive = false
                         midi.updateChordNotes(padVoicingMidi, activePadVoiceCount, false)
                     }
@@ -1731,6 +2069,12 @@ class OmnichordInstrumentView(
 
     private fun handlePointerDown(pid: Int, x: Float, y: Float) {
         if (pid !in 0 until maxPointers) return
+
+        // If Chord & Strum Sequencer Modal is open, handle its touches first
+        if (showSequencerModal) {
+            handleSequencerModalTouch(x, y)
+            return
+        }
 
         // If Popular Progressions Picker is open, handle its touches first
         if (showProgressionPicker) {
@@ -1804,6 +2148,13 @@ class OmnichordInstrumentView(
         if (btnStopSustainedRect.contains(x, y)) {
             haptics.heavyAction(this)
             stopSustainedPlayback()
+            return
+        }
+
+        if (btnSequencerRect.contains(x, y)) {
+            haptics.buttonTap(this)
+            showSequencerModal = true
+            invalidate()
             return
         }
 
@@ -1923,6 +2274,8 @@ class OmnichordInstrumentView(
                     haptics.chordPress(this)
                     activeRootIdx = quickPadRoots[padIdx]
                     activeTypeIdx = quickPadTypes[padIdx]
+                    lastManualRootIdx = activeRootIdx
+                    lastManualTypeIdx = activeTypeIdx
                     pointerRole[pid] = 2
                     activeMatrixPointers++
                     synth.chordGateActive = true
@@ -1943,9 +2296,178 @@ class OmnichordInstrumentView(
                 activeMatrixPointers++
                 activeRootIdx = hit % MusicTheory.NUM_ROOTS
                 activeTypeIdx = hit / MusicTheory.NUM_ROOTS
+                lastManualRootIdx = activeRootIdx
+                lastManualTypeIdx = activeTypeIdx
                 synth.chordGateActive = true
                 recalculateChordAudio(triggerPad = true)
                 saveSynthPrefs()
+            }
+        }
+    }
+
+    private fun handleSequencerModalTouch(x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+
+        // Close button or tap outside modal
+        if (seqCloseBtnRect.contains(x, y) || !seqModalRect.contains(x, y)) {
+            showSequencerModal = false
+            saveSequencerState()
+            haptics.buttonTap(this)
+            invalidate()
+            return
+        }
+
+        // Play / Pause sequencer loop
+        if (seqPlayBtnRect.contains(x, y)) {
+            haptics.heavyAction(this)
+            if (sequencer.isPlaying) {
+                sequencer.stop()
+                if (!chordHoldLatch) {
+                    synth.chordGateActive = false
+                    midi.updateChordNotes(padVoicingMidi, activePadVoiceCount, false)
+                }
+            } else {
+                arpMode = 0
+                autoStrumActive = false
+                sequencer.start(now)
+            }
+            postInvalidateOnAnimation()
+            return
+        }
+
+        // Toggle 4 vs 8 steps
+        if (seqLenBtnRect.contains(x, y)) {
+            sequencer.stepCount = if (sequencer.stepCount == 4) 8 else 4
+            saveSequencerState()
+            haptics.buttonTap(this)
+            invalidate()
+            return
+        }
+
+        // Import chords from active Memory Bank (B1..B4)
+        if (seqImportBankRect.contains(x, y)) {
+            sequencer.importFromBank(quickPadRoots, quickPadTypes, activeBank * PADS_PER_BANK)
+            saveSequencerState()
+            haptics.heavyAction(this)
+            val sel = sequencer.steps[sequencer.selectedStep]
+            applySequencerChord(sel.rootIdx, sel.typeIdx, sel.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+            invalidate()
+            return
+        }
+
+        // BPM - / +
+        if (seqBpmMinusRect.contains(x, y)) {
+            synth.rhythmBpm = (synth.rhythmBpm - 4f).coerceIn(70f, 160f)
+            midi.setMidiClockState(synth.rhythmPatternIndex > 0, synth.rhythmBpm)
+            saveSynthPrefs()
+            haptics.buttonTap(this)
+            invalidate()
+            return
+        }
+        if (seqBpmPlusRect.contains(x, y)) {
+            synth.rhythmBpm = (synth.rhythmBpm + 4f).coerceIn(70f, 160f)
+            midi.setMidiClockState(synth.rhythmPatternIndex > 0, synth.rhythmBpm)
+            saveSynthPrefs()
+            haptics.buttonTap(this)
+            invalidate()
+            return
+        }
+
+        // Step cards (1..8)
+        for (i in 0 until ChordStrumSequencer.MAX_STEPS) {
+            if (seqStepRects[i].contains(x, y)) {
+                sequencer.selectedStep = i
+                if (i >= sequencer.stepCount) {
+                    sequencer.stepCount = 8
+                    saveSequencerState()
+                }
+                haptics.chordPress(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[i]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                }
+                invalidate()
+                return
+            }
+        }
+
+        // Selected Step Editor controls
+        val selIdx = sequencer.selectedStep
+        when {
+            seqRootPrevRect.contains(x, y) -> {
+                sequencer.cycleStepRoot(selIdx, -1)
+                saveSequencerState()
+                haptics.buttonTap(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[selIdx]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                }
+                invalidate()
+            }
+            seqRootNextRect.contains(x, y) -> {
+                sequencer.cycleStepRoot(selIdx, +1)
+                saveSequencerState()
+                haptics.buttonTap(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[selIdx]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                }
+                invalidate()
+            }
+            seqTypeBtnRect.contains(x, y) -> {
+                sequencer.cycleStepType(selIdx, +1)
+                saveSequencerState()
+                haptics.buttonTap(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[selIdx]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                }
+                invalidate()
+            }
+            seqUseCurrentRect.contains(x, y) -> {
+                sequencer.setStepChord(selIdx, lastManualRootIdx, lastManualTypeIdx)
+                saveSequencerState()
+                haptics.chordPress(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[selIdx]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                }
+                invalidate()
+            }
+            seqStrumBtnRect.contains(x, y) -> {
+                sequencer.cycleStepStrum(selIdx)
+                saveSequencerState()
+                haptics.buttonTap(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[selIdx]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                    sequencer.triggerStepPreview(selIdx, now)
+                }
+                postInvalidateOnAnimation()
+            }
+            seqBeatsBtnRect.contains(x, y) -> {
+                sequencer.cycleStepBeats(selIdx)
+                saveSequencerState()
+                haptics.buttonTap(this)
+                invalidate()
+            }
+            seqGlobalStyleRect.contains(x, y) -> {
+                sequencer.cycleGlobalStrumStyle()
+                saveSequencerState()
+                haptics.heavyAction(this)
+                if (!sequencer.isPlaying) {
+                    val st = sequencer.steps[selIdx]
+                    applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                    sequencer.triggerStepPreview(selIdx, now)
+                }
+                postInvalidateOnAnimation()
+            }
+            seqPreviewStepRect.contains(x, y) -> {
+                haptics.chordPress(this)
+                val st = sequencer.steps[selIdx]
+                applySequencerChord(st.rootIdx, st.typeIdx, st.strumPattern != ChordStrumSequencer.STRUM_MUTE)
+                sequencer.triggerStepPreview(selIdx, now)
+                postInvalidateOnAnimation()
             }
         }
     }

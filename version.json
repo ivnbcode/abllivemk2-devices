@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "2.2.0",
+  "versionCode": 7,
+  "versionName": "2.3.0",
   "apkUrl": "https://github.com/ivnbcode/abllivemk2-devices/raw/main/OMNI-TOUCH_MkII_Android.apk",
   "releaseUrl": "https://github.com/ivnbcode/abllivemk2-devices/releases",
-  "changelog": "v2.2.0: Actualización in-app directa sin desinstalar (firma persistente + instalador nativo), háptica táctil Pro (Suave/Medio/Fuerte), barra de memoria más grande y selector de 12 progresiones populares."
+  "changelog": "v2.3.0: Programador / Secuenciador de Acordes y Rasgueos (4/8 pasos, 7 patrones de rasgueo por paso, duración 1T/2T/4T, importación directa de bancos B1–B4, control de BPM y vista previa instantánea)."
 }
