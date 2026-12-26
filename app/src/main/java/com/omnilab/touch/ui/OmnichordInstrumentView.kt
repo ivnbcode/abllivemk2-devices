@@ -9,11 +9,14 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import com.omnilab.touch.audio.MusicTheory
 import com.omnilab.touch.audio.OmnichordSynthEngine
 import com.omnilab.touch.midi.MidiOutputEngine
+import com.omnilab.touch.update.AppUpdateChecker
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -22,7 +25,7 @@ import kotlin.math.min
  * Hardware-accelerated, zero-allocation Multi-Touch Custom View for OMNI-TOUCH MkII.
  *
  * Adapts automatically to:
- * - Phone Landscape (Two-handed ergonomic split: Chords on left, full-height Strumplate on right, collapsible Synth/MIDI Drawer)
+ * - Phone Landscape (Two-handed ergonomic split: Chords on left, full-height Strumplate on right, collapsible Synth/MIDI/App Drawer)
  * - Tablet Landscape (Full studio workstation with expanded controls)
  * - Phone / Tablet Portrait (Stacked ergonomic layout: OLED + Chords top/center, wide Strumplate bottom)
  *
@@ -32,9 +35,12 @@ class OmnichordInstrumentView(
     context: Context,
     private val synth: OmnichordSynthEngine,
     private val midi: MidiOutputEngine,
+    private val updateChecker: AppUpdateChecker,
     private val onToggleOrientation: () -> Unit,
     private val onRequestToggleBleMidi: () -> Unit,
-    private val onLocalAudioModeChanged: (Boolean) -> Unit
+    private val onLocalAudioModeChanged: (Boolean) -> Unit,
+    private val onRequestCheckUpdate: () -> Unit,
+    private val onRequestOpenUpdateUrl: (String) -> Unit
 ) : View(context) {
 
     private val prefs: SharedPreferences =
@@ -47,9 +53,11 @@ class OmnichordInstrumentView(
     private var chordHoldLatch: Boolean = true // Latch mode on by default
     private var showExtendedChords: Boolean = false // false = 4 rows (48 chords), true = 8 rows (96 chords)
     private var showSynthDrawer: Boolean = false
-    private var drawerTab: Int = 0 // 0 = SÍNTESIS, 1 = MIDI DAW
+    private var drawerTab: Int = 0 // 0 = SÍNTESIS, 1 = MIDI DAW, 2 = VOZ / APP
     private var assigningPadMode: Boolean = false
     private var localAudioEnabled: Boolean = true
+    private var hapticsEnabled: Boolean = true
+    private var autoStrumMode: Int = 0 // 0 = UP, 1 = DOWN, 2 = ALT
 
     // Pre-allocated audio & MIDI frequency/note arrays
     private val stringMidiNotes = IntArray(MusicTheory.NUM_STRINGS)
@@ -103,11 +111,13 @@ class OmnichordInstrumentView(
     private val strumSurfaceRect = RectF()
     private val stringRects = Array(MusicTheory.NUM_STRINGS) { RectF() }
     private val btnAutoStrumRect = RectF()
+    private val btnStopSustainedRect = RectF()
 
-    // Collapsible Synth & MIDI Drawer Overlay Rectangles
+    // Collapsible Synth, MIDI & App/Update Drawer Overlay Rectangles
     private val synthDrawerRect = RectF()
     private val drawerTabSynthRect = RectF()
     private val drawerTabMidiRect = RectF()
+    private val drawerTabAppRect = RectF()
     private val synthCloseBtnRect = RectF()
     private val sliderRects = Array(8) { RectF() } // 0:HarpVol, 1:Sustain, 2:Tone, 3:Chorus, 4:Reverb, 5:OrganVol, 6:Tempo, 7:Octave
 
@@ -119,11 +129,20 @@ class OmnichordInstrumentView(
     private val btnMidiChordsToggleRect = RectF()
     private val btnMidiPanicRect = RectF()
 
+    // Voice & App Update Tab Controls inside Drawer (Tab 2)
+    private val updateStatusBoxRect = RectF()
+    private val btnVoiceModeRect = RectF()
+    private val btnAutoStrumModeRect = RectF()
+    private val btnHapticsToggleRect = RectF()
+    private val btnCheckUpdateRect = RectF()
+    private val btnDownloadUpdateRect = RectF()
+
     private val waveformPath = Path()
     private val tempRect = RectF()
 
-    // Rhythm pattern labels
+    // Rhythm pattern & Auto-strum mode labels
     private val rhythmNames = arrayOf("RITMO: OFF", "ROCK", "BOSSA", "DISCO", "WALTZ", "SLOW")
+    private val autoStrumModeNames = arrayOf("↑ SUBIR", "↓ BAJAR", "⇅ IDA/VUELTA")
 
     // Paints
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E1B18.toInt() }
@@ -153,16 +172,40 @@ class OmnichordInstrumentView(
     // Auto-strum state
     private var autoStrumActive = false
     private var autoStrumIndex = 0
+    private var autoStrumDirection = 1
+    private var autoStrumFlipNext = false
     private var autoStrumNextMs = 0L
 
     init {
         isFocusable = true
         isClickable = true
+        isHapticFeedbackEnabled = true
         loadSavedState()
         recalculateChordAudio(triggerPad = false)
     }
 
     fun isLocalAudioEnabled(): Boolean = localAudioEnabled
+
+    /**
+     * Stops sustained Chord Hold, rhythm box, auto-strum, and MIDI chord notes immediately.
+     * Also invoked on headphone disconnect (ACTION_AUDIO_BECOMING_NOISY).
+     */
+    fun stopSustainedPlayback() {
+        autoStrumActive = false
+        synth.stopAllSustained()
+        midi.updateChordNotes(padVoicingMidi, activePadVoiceCount, false)
+        midi.sendAllNotesOff()
+        invalidate()
+    }
+
+    private fun triggerHapticTick() {
+        if (!hapticsEnabled) return
+        @Suppress("DEPRECATION")
+        performHapticFeedback(
+            HapticFeedbackConstants.CLOCK_TICK,
+            HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+        )
+    }
 
     private fun loadSavedState() {
         activeRootIdx = prefs.getInt("rootIdx", 5).coerceIn(0, 11)
@@ -176,9 +219,12 @@ class OmnichordInstrumentView(
         synth.reverbMix = prefs.getFloat("reverb", 0.35f)
         synth.chordVolume = prefs.getFloat("chordVol", 0.45f)
         synth.rhythmBpm = prefs.getFloat("bpm", 112f)
+        synth.voiceMode = prefs.getInt("voiceMode", OmnichordSynthEngine.VOICE_OM84_HARP).coerceIn(0, 3)
         baseOctave = prefs.getInt("baseOctave", 3).coerceIn(2, 4)
         localAudioEnabled = prefs.getBoolean("localAudioEnabled", true)
         midi.sendChordsOnCh2 = prefs.getBoolean("midiSendChordsCh2", true)
+        hapticsEnabled = prefs.getBoolean("hapticsEnabled", true)
+        autoStrumMode = prefs.getInt("autoStrumMode", 0).coerceIn(0, 2)
 
         for (i in 0 until 8) {
             quickPadRoots[i] = prefs.getInt("padRoot_$i", quickPadRoots[i]).coerceIn(0, 11)
@@ -208,9 +254,12 @@ class OmnichordInstrumentView(
             .putFloat("reverb", synth.reverbMix)
             .putFloat("chordVol", synth.chordVolume)
             .putFloat("bpm", synth.rhythmBpm)
+            .putInt("voiceMode", synth.voiceMode)
             .putInt("baseOctave", baseOctave)
             .putBoolean("localAudioEnabled", localAudioEnabled)
             .putBoolean("midiSendChordsCh2", midi.sendChordsOnCh2)
+            .putBoolean("hapticsEnabled", hapticsEnabled)
+            .putInt("autoStrumMode", autoStrumMode)
             .apply()
     }
 
@@ -291,8 +340,8 @@ class OmnichordInstrumentView(
     }
 
     private fun layoutDrawerInternal(w: Float, h: Float) {
-        val drawerW = min(w - 20f * dp, if (isTablet) 560f * dp else w * 0.94f)
-        val drawerH = min(h - 16f * dp, if (isTablet) 380f * dp else h * 0.90f)
+        val drawerW = min(w - 20f * dp, if (isTablet) 580f * dp else w * 0.95f)
+        val drawerH = min(h - 16f * dp, if (isTablet) 390f * dp else h * 0.90f)
         val dx = (w - drawerW) * 0.5f
         val dy = (h - drawerH) * 0.5f
         synthDrawerRect.set(dx, dy, dx + drawerW, dy + drawerH)
@@ -300,7 +349,7 @@ class OmnichordInstrumentView(
         val p = 8f * dp
         val headerTop = synthDrawerRect.top + p
         val headerBot = synthDrawerRect.top + 40f * dp
-        val closeW = 86f * dp
+        val closeW = if (isTablet) 86f * dp else 68f * dp
         synthCloseBtnRect.set(
             synthDrawerRect.right - closeW - p,
             headerTop,
@@ -308,8 +357,8 @@ class OmnichordInstrumentView(
             headerBot
         )
 
-        val tabsW = synthCloseBtnRect.left - synthDrawerRect.left - p * 3f
-        val singleTabW = tabsW * 0.5f
+        val tabsW = synthCloseBtnRect.left - synthDrawerRect.left - p * 4f
+        val singleTabW = tabsW / 3f
         drawerTabSynthRect.set(
             synthDrawerRect.left + p,
             headerTop,
@@ -318,6 +367,12 @@ class OmnichordInstrumentView(
         )
         drawerTabMidiRect.set(
             drawerTabSynthRect.right + p,
+            headerTop,
+            drawerTabSynthRect.right + p + singleTabW,
+            headerBot
+        )
+        drawerTabAppRect.set(
+            drawerTabMidiRect.right + p,
             headerTop,
             synthCloseBtnRect.left - p,
             headerBot
@@ -336,7 +391,7 @@ class OmnichordInstrumentView(
             sliderRects[i].set(sx, sy, sx + colW, sy + rowH - 8f * dp)
         }
 
-        // Tab 1: MIDI DAW Status Box + 5 Big Action Buttons
+        // Tab 1 (MIDI DAW) & Tab 2 (VOZ / APP + Actualizador) share the same responsive box + 2x2 + full-width layout
         val contentH = gridBottom - gridTop
         val statusH = (contentH * 0.28f).coerceIn(48f * dp, 84f * dp)
         midiStatusBoxRect.set(
@@ -345,6 +400,7 @@ class OmnichordInstrumentView(
             synthDrawerRect.right - 10f * dp,
             gridTop + statusH
         )
+        updateStatusBoxRect.set(midiStatusBoxRect)
 
         val midiGridTop = midiStatusBoxRect.bottom + 8f * dp
         val midiRowH = (gridBottom - midiGridTop - 16f * dp) / 3f
@@ -360,6 +416,13 @@ class OmnichordInstrumentView(
 
         val row3Top = row2Top + midiRowH + 8f * dp
         btnMidiPanicRect.set(leftX, row3Top, synthDrawerRect.right - 10f * dp, gridBottom)
+
+        // Tab 2 buttons mirror the clean grid
+        btnVoiceModeRect.set(btnBleMidiToggleRect)
+        btnAutoStrumModeRect.set(btnUsbMidiScanRect)
+        btnHapticsToggleRect.set(btnLocalAudioToggleRect)
+        btnCheckUpdateRect.set(btnMidiChordsToggleRect)
+        btnDownloadUpdateRect.set(btnMidiPanicRect)
     }
 
     private fun layoutTopBarInternal() {
@@ -457,11 +520,22 @@ class OmnichordInstrumentView(
         val headerH = if (isTablet) 26f * dp else 20f * dp
         val footerH = if (isTablet) 38f * dp else 32f * dp
 
+        val footerTop = strumHousingRect.bottom - footerH
+        val footerBot = strumHousingRect.bottom - p
+        val footerInnerW = strumHousingRect.width() - p * 2f
+        val stopW = (footerInnerW * 0.30f).coerceIn(58f * dp, 96f * dp)
+
+        btnStopSustainedRect.set(
+            strumHousingRect.right - p - stopW,
+            footerTop,
+            strumHousingRect.right - p,
+            footerBot
+        )
         btnAutoStrumRect.set(
             strumHousingRect.left + p,
-            strumHousingRect.bottom - footerH,
-            strumHousingRect.right - p,
-            strumHousingRect.bottom - p
+            footerTop,
+            btnStopSustainedRect.left - p,
+            footerBot
         )
 
         strumSurfaceRect.set(
@@ -479,13 +553,16 @@ class OmnichordInstrumentView(
         }
     }
 
-    private fun triggerSonicString(stringIdx: Int, velocity: Float) {
+    private fun triggerSonicString(stringIdx: Int, velocity: Float, withHaptics: Boolean = true) {
         if (stringIdx !in 0 until MusicTheory.NUM_STRINGS) return
         if (localAudioEnabled) {
             synth.pluckString(stringIdx, stringFreqs[stringIdx], velocity)
         }
         midi.sendStringPluck(stringIdx, stringMidiNotes[stringIdx], velocity, synth.sustainSeconds)
         stringGlow[stringIdx] = 1.0f
+        if (withHaptics) {
+            triggerHapticTick()
+        }
         postInvalidateOnAnimation()
     }
 
@@ -499,10 +576,10 @@ class OmnichordInstrumentView(
         var needsNextFrame = false
         if (autoStrumActive) {
             if (now >= autoStrumNextMs) {
-                triggerSonicString(autoStrumIndex, 0.84f)
-                autoStrumIndex++
+                triggerSonicString(autoStrumIndex, 0.84f, withHaptics = false)
+                autoStrumIndex += autoStrumDirection
                 autoStrumNextMs = now + 26L
-                if (autoStrumIndex >= MusicTheory.NUM_STRINGS) {
+                if (autoStrumIndex !in 0 until MusicTheory.NUM_STRINGS) {
                     autoStrumActive = false
                 }
             }
@@ -653,12 +730,13 @@ class OmnichordInstrumentView(
             midiAccent
         )
 
+        val hasUpdate = updateChecker.status == AppUpdateChecker.UpdateStatus.UPDATE_AVAILABLE
         drawToggleBtn(
             canvas,
             btnSynthRect,
-            "SONIDO",
-            showSynthDrawer && drawerTab == 0,
-            0xFF9E6BE8.toInt()
+            if (hasUpdate) "SONIDO •" else "SONIDO",
+            (showSynthDrawer && drawerTab != 1) || hasUpdate,
+            if (hasUpdate) 0xFF52C466.toInt() else 0xFF9E6BE8.toInt()
         )
 
         drawToggleBtn(
@@ -813,10 +891,11 @@ class OmnichordInstrumentView(
         textBoldPaint.color = 0xFFD9C7A3.toInt()
         textBoldPaint.textAlign = Paint.Align.CENTER
         textBoldPaint.textSize = if (isTablet) 12f * dp else 10f * dp
+        val voiceLabel = OmnichordSynthEngine.VOICE_NAMES[synth.voiceMode.coerceIn(0, 3)]
         val plateHeader = if (midi.isAnyMidiConnected) {
-            "SONIC STRINGS · MIDI OUT CH1"
+            "$voiceLabel · MIDI OUT CH1"
         } else {
-            "SONIC STRINGS (MULTITOUCH HARP)"
+            "$voiceLabel · SONIC STRINGS"
         }
         canvas.drawText(
             plateHeader,
@@ -879,12 +958,26 @@ class OmnichordInstrumentView(
             )
         }
 
+        val strumArrow = when (autoStrumMode) {
+            1 -> "↓"
+            2 -> "⇅"
+            else -> "↑"
+        }
         drawToggleBtn(
             canvas,
             btnAutoStrumRect,
-            "⚡ RASGUEAR ACORDE (AUTO-STRUM)",
+            "⚡ RASGUEO $strumArrow",
             autoStrumActive,
             0xFF48F5C8.toInt()
+        )
+
+        val anySustained = synth.chordGateActive || synth.rhythmPatternIndex > 0 || autoStrumActive
+        drawToggleBtn(
+            canvas,
+            btnStopSustainedRect,
+            "⏹ STOP",
+            anySustained,
+            0xFFE0567E.toInt()
         )
 
         return anyGlowing
@@ -898,26 +991,36 @@ class OmnichordInstrumentView(
         // Modal Card
         panelPaint.color = 0xFF221E1A.toInt()
         canvas.drawRoundRect(synthDrawerRect, 12f * dp, 12f * dp, panelPaint)
-        borderPaint.color = if (drawerTab == 1) 0xFF3B9EFF.toInt() else 0xFF48F5C8.toInt()
+        borderPaint.color = when (drawerTab) {
+            1 -> 0xFF3B9EFF.toInt()
+            2 -> 0xFF52C466.toInt()
+            else -> 0xFF48F5C8.toInt()
+        }
         canvas.drawRoundRect(synthDrawerRect, 12f * dp, 12f * dp, borderPaint)
         borderPaint.color = 0xFF3A332C.toInt()
 
         // Tabs & Close Button
         drawToggleBtn(canvas, drawerTabSynthRect, "🎛 SÍNTESIS", drawerTab == 0, 0xFF48F5C8.toInt())
-        drawToggleBtn(canvas, drawerTabMidiRect, "📡 MIDI DAW (BT / USB)", drawerTab == 1, 0xFF3B9EFF.toInt())
-        drawToggleBtn(canvas, synthCloseBtnRect, "✕ CERRAR", true, 0xFFE86A38.toInt())
-
-        if (drawerTab == 0) {
-            drawSynthSlidersTab(canvas)
+        drawToggleBtn(canvas, drawerTabMidiRect, "📡 MIDI DAW", drawerTab == 1, 0xFF3B9EFF.toInt())
+        val appTabLabel = if (updateChecker.status == AppUpdateChecker.UpdateStatus.UPDATE_AVAILABLE) {
+            "🔄 NUEVA VER."
         } else {
-            drawMidiDawTab(canvas)
+            "✨ VOZ / APP"
+        }
+        drawToggleBtn(canvas, drawerTabAppRect, appTabLabel, drawerTab == 2, 0xFF52C466.toInt())
+        drawToggleBtn(canvas, synthCloseBtnRect, "✕", true, 0xFFE86A38.toInt())
+
+        when (drawerTab) {
+            0 -> drawSynthSlidersTab(canvas)
+            1 -> drawMidiDawTab(canvas)
+            else -> drawVoiceAndUpdateTab(canvas)
         }
     }
 
     private fun drawSynthSlidersTab(canvas: Canvas) {
         drawSliderControl(canvas, sliderRects[0], "VOLUMEN ARPA", synth.harpVolume, "${(synth.harpVolume * 100).toInt()}%", 0xFF48F5C8.toInt())
         val susNorm = ((synth.sustainSeconds - 0.15f) / 3.65f).coerceIn(0f, 1f)
-        drawSliderControl(canvas, sliderRects[1], "SUSTAIN (COLA)", susNorm, "${"%.1f".format(synth.sustainSeconds)}s", 0xFF48F5C8.toInt())
+        drawSliderControl(canvas, sliderRects[1], "SUSTAIN (COLA)", susNorm, String.format(Locale.US, "%.1fs", synth.sustainSeconds), 0xFF48F5C8.toInt())
         drawSliderControl(canvas, sliderRects[2], "BRILLO (TONE)", synth.toneCutoffNorm, "${(synth.toneCutoffNorm * 100).toInt()}%", 0xFFD9A738.toInt())
         drawSliderControl(canvas, sliderRects[3], "CHORUS BBD", synth.chorusMix, "${(synth.chorusMix * 100).toInt()}%", 0xFF5A95E8.toInt())
         drawSliderControl(canvas, sliderRects[4], "REVERB SALA", synth.reverbMix, "${(synth.reverbMix * 100).toInt()}%", 0xFF9E6BE8.toInt())
@@ -926,6 +1029,115 @@ class OmnichordInstrumentView(
         drawSliderControl(canvas, sliderRects[6], "TEMPO RITMO", bpmNorm, "${synth.rhythmBpm.toInt()} BPM", 0xFF52C466.toInt())
         val octNorm = ((baseOctave - 2) / 2f).coerceIn(0f, 1f)
         drawSliderControl(canvas, sliderRects[7], "OCTAVA BASE", octNorm, "OCT $baseOctave", 0xFFE0567E.toInt())
+    }
+
+    private fun drawVoiceAndUpdateTab(canvas: Canvas) {
+        // App Version & In-App Update Status Box
+        oledBgPaint.color = 0xFF0C1C14.toInt()
+        canvas.drawRoundRect(updateStatusBoxRect, 8f * dp, 8f * dp, oledBgPaint)
+        val hasUpdate = updateChecker.status == AppUpdateChecker.UpdateStatus.UPDATE_AVAILABLE
+        borderPaint.color = if (hasUpdate) 0xFF52C466.toInt() else 0xFF2F5E45.toInt()
+        canvas.drawRoundRect(updateStatusBoxRect, 8f * dp, 8f * dp, borderPaint)
+        borderPaint.color = 0xFF3A332C.toInt()
+
+        val lineH = updateStatusBoxRect.height() / 3f
+        val ts = (lineH * 0.54f).coerceIn(9f * dp, 12.5f * dp)
+        textMonoPaint.textAlign = Paint.Align.LEFT
+        textMonoPaint.textSize = ts
+
+        // Line 1: Installed Version
+        textMonoPaint.color = 0xFF48F5C8.toInt()
+        canvas.drawText(
+            "OMNI-TOUCH MkII v${updateChecker.currentVersionName} (build ${updateChecker.currentVersionCode})",
+            updateStatusBoxRect.left + 10f * dp,
+            updateStatusBoxRect.top + lineH * 0.78f,
+            textMonoPaint
+        )
+
+        // Line 2: Update status
+        textMonoPaint.color = when (updateChecker.status) {
+            AppUpdateChecker.UpdateStatus.UPDATE_AVAILABLE -> 0xFF52C466.toInt()
+            AppUpdateChecker.UpdateStatus.ERROR -> 0xFFE86A38.toInt()
+            AppUpdateChecker.UpdateStatus.CHECKING -> 0xFFD9A738.toInt()
+            else -> 0xFFA2F5DF.toInt()
+        }
+        canvas.drawText(
+            updateChecker.statusMessage,
+            updateStatusBoxRect.left + 10f * dp,
+            updateStatusBoxRect.top + lineH * 1.75f,
+            textMonoPaint
+        )
+
+        // Line 3: Changelog / detail preview (clipped to box width)
+        textMonoPaint.color = 0xFFD9C7A3.toInt()
+        val detail = updateChecker.detailMessage
+        val maxW = updateStatusBoxRect.width() - 20f * dp
+        val clipped = if (textMonoPaint.measureText(detail) > maxW && detail.length > 10) {
+            var count = textMonoPaint.breakText(detail, true, maxW - 18f * dp, null)
+            if (count < 4) count = 4
+            detail.substring(0, count.coerceAtMost(detail.length)) + "..."
+        } else {
+            detail
+        }
+        canvas.drawText(
+            clipped,
+            updateStatusBoxRect.left + 10f * dp,
+            updateStatusBoxRect.top + lineH * 2.72f,
+            textMonoPaint
+        )
+
+        // Voice, Auto-Strum, Haptics & Update Controls
+        val voiceName = OmnichordSynthEngine.VOICE_NAMES[synth.voiceMode.coerceIn(0, 3)]
+        drawToggleBtn(
+            canvas,
+            btnVoiceModeRect,
+            "🎵 VOZ: $voiceName",
+            true,
+            0xFF48F5C8.toInt()
+        )
+
+        drawToggleBtn(
+            canvas,
+            btnAutoStrumModeRect,
+            "⚡ RASGUEO: ${autoStrumModeNames[autoStrumMode]}",
+            autoStrumMode != 0,
+            0xFF5A95E8.toInt()
+        )
+
+        drawToggleBtn(
+            canvas,
+            btnHapticsToggleRect,
+            if (hapticsEnabled) "📳 HÁPTICA: ON" else "📳 HÁPTICA: OFF",
+            hapticsEnabled,
+            0xFFD9A738.toInt()
+        )
+
+        val checkLabel = if (updateChecker.status == AppUpdateChecker.UpdateStatus.CHECKING) {
+            "⏳ BUSCANDO..."
+        } else {
+            "🔄 BUSCAR ACTUALIZACIÓN"
+        }
+        drawToggleBtn(
+            canvas,
+            btnCheckUpdateRect,
+            checkLabel,
+            updateChecker.status == AppUpdateChecker.UpdateStatus.CHECKING,
+            0xFF9E6BE8.toInt()
+        )
+
+        val dlLabel = if (hasUpdate) {
+            val newVer = updateChecker.latestUpdate?.versionName ?: ""
+            "⬇ DESCARGAR ACTUALIZACIÓN v$newVer (APK)"
+        } else {
+            "🌐 ABRIR ACTUALIZACIONES / REPOSITORIO GITHUB"
+        }
+        drawToggleBtn(
+            canvas,
+            btnDownloadUpdateRect,
+            dlLabel,
+            hasUpdate,
+            0xFF52C466.toInt()
+        )
     }
 
     private fun drawMidiDawTab(canvas: Canvas) {
@@ -1120,41 +1332,80 @@ class OmnichordInstrumentView(
                 invalidate()
                 return
             }
+            if (drawerTabAppRect.contains(x, y)) {
+                drawerTab = 2
+                invalidate()
+                return
+            }
 
-            if (drawerTab == 0) {
-                for (s in sliderRects.indices) {
-                    if (sliderRects[s].contains(x, y)) {
-                        pointerRole[pid] = 3
-                        pointerActiveSlider[pid] = s
-                        updateSliderValue(s, x)
-                        return
+            when (drawerTab) {
+                0 -> {
+                    for (s in sliderRects.indices) {
+                        if (sliderRects[s].contains(x, y)) {
+                            pointerRole[pid] = 3
+                            pointerActiveSlider[pid] = s
+                            updateSliderValue(s, x)
+                            return
+                        }
                     }
                 }
-            } else {
-                when {
-                    btnBleMidiToggleRect.contains(x, y) -> {
-                        onRequestToggleBleMidi()
-                        invalidate()
+                1 -> {
+                    when {
+                        btnBleMidiToggleRect.contains(x, y) -> {
+                            onRequestToggleBleMidi()
+                            invalidate()
+                        }
+                        btnUsbMidiScanRect.contains(x, y) -> {
+                            midi.rescanUsbMidiDevices()
+                            invalidate()
+                        }
+                        btnLocalAudioToggleRect.contains(x, y) -> {
+                            localAudioEnabled = !localAudioEnabled
+                            onLocalAudioModeChanged(localAudioEnabled)
+                            saveSynthPrefs()
+                            invalidate()
+                        }
+                        btnMidiChordsToggleRect.contains(x, y) -> {
+                            midi.sendChordsOnCh2 = !midi.sendChordsOnCh2
+                            midi.updateChordNotes(padVoicingMidi, activePadVoiceCount, synth.chordGateActive)
+                            saveSynthPrefs()
+                            invalidate()
+                        }
+                        btnMidiPanicRect.contains(x, y) -> {
+                            midi.sendAllNotesOff()
+                            invalidate()
+                        }
                     }
-                    btnUsbMidiScanRect.contains(x, y) -> {
-                        midi.rescanUsbMidiDevices()
-                        invalidate()
-                    }
-                    btnLocalAudioToggleRect.contains(x, y) -> {
-                        localAudioEnabled = !localAudioEnabled
-                        onLocalAudioModeChanged(localAudioEnabled)
-                        saveSynthPrefs()
-                        invalidate()
-                    }
-                    btnMidiChordsToggleRect.contains(x, y) -> {
-                        midi.sendChordsOnCh2 = !midi.sendChordsOnCh2
-                        midi.updateChordNotes(padVoicingMidi, activePadVoiceCount, synth.chordGateActive)
-                        saveSynthPrefs()
-                        invalidate()
-                    }
-                    btnMidiPanicRect.contains(x, y) -> {
-                        midi.sendAllNotesOff()
-                        invalidate()
+                }
+                else -> {
+                    when {
+                        btnVoiceModeRect.contains(x, y) -> {
+                            synth.voiceMode = (synth.voiceMode + 1) % OmnichordSynthEngine.VOICE_NAMES.size
+                            saveSynthPrefs()
+                            triggerHapticTick()
+                            invalidate()
+                        }
+                        btnAutoStrumModeRect.contains(x, y) -> {
+                            autoStrumMode = (autoStrumMode + 1) % autoStrumModeNames.size
+                            saveSynthPrefs()
+                            triggerHapticTick()
+                            invalidate()
+                        }
+                        btnHapticsToggleRect.contains(x, y) -> {
+                            hapticsEnabled = !hapticsEnabled
+                            saveSynthPrefs()
+                            if (hapticsEnabled) triggerHapticTick()
+                            invalidate()
+                        }
+                        btnCheckUpdateRect.contains(x, y) -> {
+                            triggerHapticTick()
+                            onRequestCheckUpdate()
+                            invalidate()
+                        }
+                        btnDownloadUpdateRect.contains(x, y) -> {
+                            triggerHapticTick()
+                            onRequestOpenUpdateUrl(updateChecker.getActionDownloadUrl())
+                        }
                     }
                 }
             }
@@ -1162,9 +1413,26 @@ class OmnichordInstrumentView(
         }
 
         // 1. Check Strumplate first (Right hand priority)
+        if (btnStopSustainedRect.contains(x, y)) {
+            triggerHapticTick()
+            stopSustainedPlayback()
+            return
+        }
+
         if (btnAutoStrumRect.contains(x, y)) {
+            triggerHapticTick()
+            val goDown = when (autoStrumMode) {
+                1 -> true
+                2 -> {
+                    val d = autoStrumFlipNext
+                    autoStrumFlipNext = !autoStrumFlipNext
+                    d
+                }
+                else -> false
+            }
+            autoStrumDirection = if (goDown) -1 else 1
+            autoStrumIndex = if (goDown) MusicTheory.NUM_STRINGS - 1 else 0
             autoStrumActive = true
-            autoStrumIndex = 0
             autoStrumNextMs = SystemClock.uptimeMillis()
             postInvalidateOnAnimation()
             return
@@ -1203,7 +1471,7 @@ class OmnichordInstrumentView(
             return
         }
         if (btnRhythmRect.contains(x, y)) {
-            synth.rhythmPatternIndex = (synth.rhythmPatternIndex + 1) % rhythmNames.size
+            synth.setRhythmPattern((synth.rhythmPatternIndex + 1) % rhythmNames.size)
             postInvalidateOnAnimation()
             return
         }
@@ -1215,7 +1483,7 @@ class OmnichordInstrumentView(
             return
         }
         if (btnSynthRect.contains(x, y)) {
-            drawerTab = 0
+            drawerTab = if (updateChecker.status == AppUpdateChecker.UpdateStatus.UPDATE_AVAILABLE) 2 else 0
             showSynthDrawer = true
             invalidate()
             return
@@ -1233,6 +1501,7 @@ class OmnichordInstrumentView(
         }
         for (i in 0 until 8) {
             if (quickPadRects[i].contains(x, y)) {
+                triggerHapticTick()
                 if (assigningPadMode) {
                     quickPadRoots[i] = activeRootIdx
                     quickPadTypes[i] = activeTypeIdx
@@ -1257,6 +1526,7 @@ class OmnichordInstrumentView(
         if (matrixAreaRect.contains(x, y)) {
             val hit = findChordButtonAt(x, y)
             if (hit != -1) {
+                triggerHapticTick()
                 pointerRole[pid] = 2
                 activeMatrixPointers++
                 activeRootIdx = hit % MusicTheory.NUM_ROOTS

@@ -16,7 +16,8 @@ Funciona tanto como **instrumento autónomo de ultra-baja latencia** como **cont
 ## Arquitectura y estructura del proyecto
 
 ```text
-├── OMNI-TOUCH_MkII_Android.apk                 # APK Release minificado y firmado listo para instalar
+├── OMNI-TOUCH_MkII_Android.apk                 # APK Release minificado y firmado listo para instalar (v1.2.0)
+├── version.json                                # Manifiesto de versión para el actualizador dentro de la app
 ├── build.gradle.kts                            # Configuración Gradle raíz (AGP 8.2.2, Kotlin 1.9.22)
 ├── settings.gradle.kts                         # Proyecto Gradle OmniTouchAndroid (:app)
 ├── gradle.properties                           # Parámetros multiplataforma de Gradle/Android
@@ -27,32 +28,35 @@ Funciona tanto como **instrumento autónomo de ultra-baja latencia** como **cont
     ├── proguard-rules.pro                      # Reglas de optimización R8/ProGuard
     └── src/
         ├── main/
-        │   ├── AndroidManifest.xml             # Fullscreen inmersivo, permisos BLE MIDI y features hardware
+        │   ├── AndroidManifest.xml             # Fullscreen inmersivo, permisos BLE MIDI, INTERNET y features hardware
         │   ├── res/drawable/ic_launcher.xml    # Ícono vectorial hardware Omnichord
         │   └── java/com/omnilab/touch/
-        │       ├── MainActivity.kt             # Ciclo de vida, inmersión fullscreen, permisos BLE y rotación
+        │       ├── MainActivity.kt             # Ciclo de vida, fullscreen, permisos BLE, protección de audífonos y rotación
         │       ├── audio/
         │       │   ├── MusicTheory.kt          # Círculo de quintas, 96 acordes, frecuencias MIDI y 16 cuerdas
-        │       │   └── OmnichordSynthEngine.kt # Motor DSP PCM (16 cuerdas, órgano, ritmos OM-84, chorus, reverb)
+        │       │   └── OmnichordSynthEngine.kt # Motor DSP PCM (4 voces, órgano, ritmos OM-84, chorus, reverb, reposo DSP)
         │       ├── midi/
         │       │   └── MidiOutputEngine.kt     # Servidor periférico BLE MIDI 1.0 + salida nativa USB MIDI
+        │       ├── update/
+        │       │   └── AppUpdateChecker.kt     # Verificador de actualizaciones in-app (version.json + GitHub Releases)
         │       └── ui/
-        │           └── OmnichordInstrumentView.kt # Interfaz Canvas multitouch (10 dedos) + panel Síntesis/MIDI
-        └── test/java/com/omnilab/touch/audio/
-            └── MusicTheoryTest.kt              # Pruebas unitarias de teoría musical, acordes y Sonic Strings
+        │           └── OmnichordInstrumentView.kt # Interfaz Canvas multitouch (10 dedos) + panel Síntesis/MIDI/App
+        └── test/java/com/omnilab/touch/
+            ├── audio/MusicTheoryTest.kt        # Pruebas unitarias de teoría musical, acordes y Sonic Strings
+            └── update/AppUpdateCheckerTest.kt  # Pruebas unitarias del parser y comparador de versiones in-app
 ```
 
 ---
 
-## Características principales
+## Características principales (`v1.2.0`)
 
 ### 1. Motor de síntesis PCM en tiempo real (`OmnichordSynthEngine.kt`)
 - **Hilo de audio dedicado** con prioridad `THREAD_PRIORITY_URGENT_AUDIO` y `AudioTrack` en modo `PERFORMANCE_MODE_LOW_LATENCY` (API 26+).
-- **Zero-GC en el bucle DSP**: arreglos primitivos preasignados (`FloatArray` / `BooleanArray`) y 4 tablas de onda de 2048 muestras (`harp`, `chime`, `organ`, `sine`).
-- **16 cuerdas polifónicas (*Sonic Strings*)**: doble oscilador desafinado (~5.5 cents), armónico de octava (*chime*), filtro paso-bajo dinámico por voz y panorama estéreo. Las cuerdas inactivas se omiten automáticamente.
-- **Órgano de acompañamiento (*Chord Hold*)**: 5 voces (sub-bajo + tríada/séptima) con portamento suave y modo `HOLD: FIJO` o `PULSO`.
-- **Caja de ritmos analógica OM-84**: 5 patrones sintetizados matemáticamente (`ROCK`, `BOSSA`, `DISCO`, `WALTZ`, `SLOW`) con tempo ajustable (`70–160 BPM`).
-- **Efectos integrados**: Chorus estéreo BBD y Reverb algorítmica Schroeder, más osciloscopio OLED en tiempo real.
+- **Zero-GC + reposo automático DSP**: arreglos primitivos preasignados, 5 tablas de onda de 2048 muestras (`harp`, `chime`, `organ`, `sine`, `chip`) y suspensión automática de Chorus/Reverb cuando termina la cola de silencio.
+- **4 Voces / Timbres para las 16 cuerdas (*Sonic Strings*)**: `OM-84 HARP`, `CELESTA`, `ANALOG PAD` y `8-BIT CHIP`, seleccionables en vivo y persistidas.
+- **Órgano de acompañamiento (*Chord Hold*)**: 5 voces (sub-bajo + tríada/séptima) con portamento suave, modo `HOLD: FIJO` o `PULSO` y **botón `⏹ STOP` instantáneo**.
+- **Caja de ritmos analógica OM-84**: 5 patrones sintetizados matemáticamente (`ROCK`, `BOSSA`, `DISCO`, `WALTZ`, `SLOW`) con reinicio exacto en el tiempo 1 y tempo ajustable (`70–160 BPM`).
+- **Efectos integrados y seguridad**: Chorus estéreo BBD, Reverb algorítmica Schroeder, osciloscopio OLED y silencio automático al desconectar audífonos (`ACTION_AUDIO_BECOMING_NOISY`).
 
 ### 2. Salida MIDI a Ableton Live / DAWs (`MidiOutputEngine.kt`)
 - **Bluetooth Low Energy MIDI 1.0 (`BLE MIDI`)**: servidor GATT periférico estándar (`03B80E5A-EDE8-4B33-A751-6CE34EC4C700`), activable desde **`MIDI` → `ACTIVAR BLUETOOTH BLE MIDI`**.
@@ -65,11 +69,12 @@ Funciona tanto como **instrumento autónomo de ultra-baja latencia** como **cont
 - **Modo `SOLO MIDI (0% CPU)`**: apaga el sintetizador interno para usar el teléfono exclusivamente como controlador MIDI.
 - **Botón `MIDI PANIC`**: envía *Note Off* de notas activas y `CC 123` (*All Notes Off*) en ambos canales.
 
-### 3. Interfaz táctil multitouch adaptable (`OmnichordInstrumentView.kt`)
+### 3. Interfaz táctil multitouch y actualización dentro de la app (`OmnichordInstrumentView.kt` + `AppUpdateChecker.kt`)
 - **Un único `Canvas` acelerado por hardware**: sin jerarquías pesadas de vistas y con redibujado bajo demanda (0% uso en reposo).
-- **Multitouch de hasta 10 dedos** con interpolación de barrido en el *Strumplate* de 16 cuerdas para que nunca se salten cuerdas al rasguear rápido.
+- **Multitouch de hasta 10 dedos** con interpolación de barrido en el *Strumplate* de 16 cuerdas y **respuesta háptica opcional** al cruzar cada cuerda y seleccionar acordes.
 - **Matriz en Círculo de Quintas**: 48 acordes visibles por defecto (*Major, Minor, 7th, Maj7*) ampliables a **96 acordes** (`+ACORDES`: *Min7, Dim, Aug, Sus4*) + **8 Pads de Memoria Rápida** programables (`+MEMORIA`) persistidos en `SharedPreferences`.
-- **Layout adaptable** a teléfonos y tablets en **Horizontal (Landscape)** y **Vertical (Portrait)** con botón de rotación instantánea (`↻`) sin cortar el audio, más botón **`AUTO-STRUM`** y panel desplegable de **8 parámetros de síntesis** y **control MIDI DAW**.
+- **Auto-Strum bidireccional (`↑ SUBIR`, `↓ BAJAR`, `⇅ IDA/VUELTA`)** + botón **`⏹ STOP`** al alcance del pulgar.
+- **Actualizador integrado (`SONIDO` → `✨ VOZ / APP`)**: verifica bajo demanda nuevas versiones contra `version.json` y **GitHub Releases**, muestra las novedades y permite descargar el APK actualizado con un toque.
 
 ---
 

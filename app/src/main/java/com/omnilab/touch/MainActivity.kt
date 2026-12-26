@@ -5,11 +5,15 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -20,6 +24,7 @@ import android.widget.Toast
 import com.omnilab.touch.audio.OmnichordSynthEngine
 import com.omnilab.touch.midi.MidiOutputEngine
 import com.omnilab.touch.ui.OmnichordInstrumentView
+import com.omnilab.touch.update.AppUpdateChecker
 
 class MainActivity : Activity() {
 
@@ -30,8 +35,20 @@ class MainActivity : Activity() {
 
     private lateinit var synthEngine: OmnichordSynthEngine
     private lateinit var midiEngine: MidiOutputEngine
+    private lateinit var updateChecker: AppUpdateChecker
     private lateinit var instrumentView: OmnichordInstrumentView
     private var localAudioEnabled: Boolean = true
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (::instrumentView.isInitialized) {
+                    instrumentView.stopSustainedPlayback()
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,19 +67,41 @@ class MainActivity : Activity() {
                 }
             }
         )
+        updateChecker = AppUpdateChecker(
+            context = applicationContext,
+            onStatusChanged = {
+                runOnUiThread {
+                    if (::instrumentView.isInitialized) {
+                        instrumentView.invalidate()
+                    }
+                }
+            }
+        )
 
         instrumentView = OmnichordInstrumentView(
             context = this,
             synth = synthEngine,
             midi = midiEngine,
+            updateChecker = updateChecker,
             onToggleOrientation = { toggleScreenOrientation() },
             onRequestToggleBleMidi = { handleToggleBleMidi() },
-            onLocalAudioModeChanged = { enabled -> handleLocalAudioModeChanged(enabled) }
+            onLocalAudioModeChanged = { enabled -> handleLocalAudioModeChanged(enabled) },
+            onRequestCheckUpdate = { updateChecker.checkForUpdates() },
+            onRequestOpenUpdateUrl = { url -> openExternalUrl(url) }
         )
         localAudioEnabled = instrumentView.isLocalAudioEnabled()
 
         setContentView(instrumentView)
         enableImmersiveFullscreen()
+    }
+
+    private fun openExternalUrl(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "No se pudo abrir el enlace de actualización", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun handleLocalAudioModeChanged(enabled: Boolean) {
@@ -195,6 +234,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         enableImmersiveFullscreen()
+        if (!noisyReceiverRegistered) {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(becomingNoisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(becomingNoisyReceiver, filter)
+            }
+            noisyReceiverRegistered = true
+        }
         if (localAudioEnabled) {
             synthEngine.start()
         }
@@ -202,6 +251,13 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (noisyReceiverRegistered) {
+            try {
+                unregisterReceiver(becomingNoisyReceiver)
+            } catch (_: Exception) {
+            }
+            noisyReceiverRegistered = false
+        }
         midiEngine.sendAllNotesOff()
         synthEngine.stop()
         super.onPause()

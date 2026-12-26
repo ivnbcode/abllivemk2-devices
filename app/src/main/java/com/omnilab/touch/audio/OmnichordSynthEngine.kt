@@ -31,6 +31,12 @@ class OmnichordSynthEngine(context: Context) {
         private const val TABLE_MASK = TABLE_SIZE - 1
         private const val NUM_STRINGS = 16
         private const val NUM_PAD_VOICES = 5
+
+        const val VOICE_OM84_HARP = 0
+        const val VOICE_CELESTA = 1
+        const val VOICE_ANALOG_PAD = 2
+        const val VOICE_CHIPTUNE = 3
+        val VOICE_NAMES = arrayOf("OM-84 HARP", "CELESTA", "ANALOG PAD", "8-BIT CHIP")
     }
 
     val sampleRate: Int
@@ -45,6 +51,7 @@ class OmnichordSynthEngine(context: Context) {
     @Volatile var reverbMix: Float = 0.35f
     @Volatile var chordPadEnabled: Boolean = true
     @Volatile var chordGateActive: Boolean = false
+    @Volatile var voiceMode: Int = VOICE_OM84_HARP
 
     // OM-84 Vintage Rhythm Box state
     @Volatile var rhythmPatternIndex: Int = 0 // 0 = OFF, 1 = ROCK, 2 = BOSSA, 3 = DISCO, 4 = WALTZ, 5 = SLOW
@@ -56,6 +63,11 @@ class OmnichordSynthEngine(context: Context) {
     private val chimeWaveTable = FloatArray(TABLE_SIZE)
     private val organWaveTable = FloatArray(TABLE_SIZE)
     private val sineWaveTable = FloatArray(TABLE_SIZE)
+    private val chipWaveTable = FloatArray(TABLE_SIZE)
+
+    // Automatic DSP idle sleep tail counter (avoids running effects on pure silence)
+    private var idleTailFrames = 0
+    private val maxIdleTailFrames: Int
 
     // 16 Sonic Strings voice state arrays (Zero-allocation)
     private val stringActive = BooleanArray(NUM_STRINGS)
@@ -137,6 +149,7 @@ class OmnichordSynthEngine(context: Context) {
         // Cap sample rate to 48000 Hz to guarantee ultra-low CPU on all devices
         sampleRate = nativeSr.coerceIn(22050, 48000)
         framesPerBlock = nativeFpb.coerceIn(128, 512)
+        maxIdleTailFrames = (sampleRate * 2.8f).toInt()
 
         buildWavetables()
 
@@ -178,6 +191,14 @@ class OmnichordSynthEngine(context: Context) {
             // Organ table: Warm reed/transistor organ (1st, 2nd, 3rd, 4th harmonics)
             val org = sin(phase) + 0.45 * sin(phase * 2.0) + 0.28 * sin(phase * 3.0) + 0.12 * sin(phase * 4.0)
             organWaveTable[i] = (org * 0.48).toFloat()
+
+            // Chiptune table: Band-limited 25% pulse wave (8-bit retro timbre)
+            var chipSample = 0.0
+            for (h in 1..13) {
+                val pulseCoeff = sin(PI * h * 0.25) / h
+                chipSample += pulseCoeff * cos(phase * h)
+            }
+            chipWaveTable[i] = (chipSample * 0.65).toFloat()
         }
     }
 
@@ -311,6 +332,28 @@ class OmnichordSynthEngine(context: Context) {
         chordGateActive = gateActive
     }
 
+    /**
+     * Switches rhythm pattern cleanly and resets bar phase to beat 1 when starting or stopping.
+     */
+    fun setRhythmPattern(pattern: Int) {
+        val safe = pattern.coerceIn(0, 5)
+        if (safe == 0 || rhythmPatternIndex == 0) {
+            rhythmCurrentStep = 0
+            rhythmStepPhase = 1.0f // Trigger beat 1 immediately on start
+        }
+        rhythmPatternIndex = safe
+    }
+
+    /**
+     * Instant Off (classic OM-84 stop): silences chord hold gate and rhythm box immediately.
+     */
+    fun stopAllSustained() {
+        chordGateActive = false
+        rhythmPatternIndex = 0
+        rhythmCurrentStep = 0
+        rhythmStepPhase = 0f
+    }
+
     private fun triggerDrumStep(step: Int, pattern: Int) {
         // 16-step bar patterns modelled on Suzuki Omnichord OM-84 rhythm presets
         when (pattern) {
@@ -360,20 +403,63 @@ class OmnichordSynthEngine(context: Context) {
     }
 
     private fun renderStereoBlock(outPcm: ShortArray, numFrames: Int) {
+        val activePattern = rhythmPatternIndex
+        val shouldPlayPad = chordPadEnabled && chordGateActive
+
+        var anySourceActive = shouldPlayPad || padEnvLevel > 0.0003f ||
+            activePattern > 0 || kickEnv > 0.0005f || snareEnv > 0.0005f || hatEnv > 0.0005f
+        if (!anySourceActive) {
+            for (s in 0 until NUM_STRINGS) {
+                if (stringActive[s]) {
+                    anySourceActive = true
+                    break
+                }
+            }
+        }
+
+        if (anySourceActive) {
+            idleTailFrames = maxIdleTailFrames
+        } else if (idleTailFrames <= 0) {
+            // Pure silence: skip all DSP math (Chorus, Reverb, Filters) for minimal CPU/battery use
+            outPcm.fill(0)
+            waveformBuffer[waveformWriteIdx] = 0f
+            waveformWriteIdx = (waveformWriteIdx + 1) and 127
+            return
+        } else {
+            idleTailFrames = (idleTailFrames - numFrames).coerceAtLeast(0)
+        }
+
         val sr = sampleRate.toFloat()
         val masterGain = masterVolume
         val harpGain = harpVolume
         val chordGain = chordVolume
         val rMix = reverbMix
         val cMix = chorusMix
+        val currentVoice = voiceMode
 
         // Envelope multipliers per sample
         val sustainSec = sustainSeconds.coerceIn(0.12f, 4.0f)
         // Exponential decay factor to reach -60dB (0.001) in sustainSec
         val stringDecayMul = (1.0f - (5.2f / (sustainSec * sr))).coerceIn(0.9990f, 0.99999f)
-        val chimeDecayMul = (1.0f - (28.0f / sr)).coerceIn(0.990f, 0.9999f)
+        val chimeDecayMul = if (currentVoice == VOICE_CELESTA) {
+            (1.0f - (6.0f / sr)).coerceIn(0.995f, 0.99995f)
+        } else {
+            (1.0f - (28.0f / sr)).coerceIn(0.990f, 0.9999f)
+        }
         val filterDecayMul = (1.0f - (6.5f / sr)).coerceIn(0.995f, 0.99995f)
-        val attackStep = 1.0f / (0.0035f * sr)
+        val attackStep = if (currentVoice == VOICE_ANALOG_PAD) {
+            1.0f / (0.022f * sr)
+        } else {
+            1.0f / (0.0035f * sr)
+        }
+
+        // Select primary wavetable for active voice mode
+        val primaryTable = when (currentVoice) {
+            VOICE_CELESTA -> sineWaveTable
+            VOICE_ANALOG_PAD -> organWaveTable
+            VOICE_CHIPTUNE -> chipWaveTable
+            else -> harpWaveTable
+        }
 
         // Tone filter coefficient (1-pole lowpass)
         val toneNorm = toneCutoffNorm.coerceIn(0.05f, 1.0f)
@@ -387,11 +473,8 @@ class OmnichordSynthEngine(context: Context) {
         val modDepthSamples = 0.0026f * sr
 
         // Rhythm step increment (16th notes = BPM / 60 * 4 steps per second)
-        val activePattern = rhythmPatternIndex
         val stepInc = if (activePattern > 0) ((rhythmBpm * 4.0f) / 60.0f) / sr else 0f
         val maxSteps = if (activePattern == 4) 12 else 16 // Waltz uses 12 steps (3/4)
-
-        val shouldPlayPad = chordPadEnabled && chordGateActive
 
         for (frame in 0 until numFrames) {
             var harpSumL = 0f
@@ -423,8 +506,8 @@ class OmnichordSynthEngine(context: Context) {
                 val p2 = stringPhase2[s]
                 val pc = stringChimePhase[s]
 
-                val s1 = harpWaveTable[p1.toInt() and TABLE_MASK]
-                val s2 = harpWaveTable[p2.toInt() and TABLE_MASK]
+                val s1 = primaryTable[p1.toInt() and TABLE_MASK]
+                val s2 = primaryTable[p2.toInt() and TABLE_MASK]
                 val sc = chimeWaveTable[pc.toInt() and TABLE_MASK] * stringChimeEnv[s]
 
                 // Advance phases
@@ -444,10 +527,20 @@ class OmnichordSynthEngine(context: Context) {
                 val fEnv = stringFilterEnv[s] * filterDecayMul
                 stringFilterEnv[s] = fEnv
 
-                val rawVoice = ((s1 * 0.55f + s2 * 0.45f) * env) + (sc * 0.45f)
+                val rawVoice = when (currentVoice) {
+                    VOICE_CELESTA -> ((s1 * 0.65f + s2 * 0.35f) * env) + (sc * 0.95f)
+                    VOICE_ANALOG_PAD -> ((s1 * 0.50f + s2 * 0.50f) * env * 1.15f) + (sc * 0.12f)
+                    VOICE_CHIPTUNE -> ((s1 * 0.72f + s2 * 0.28f) * env) + (sc * 0.22f)
+                    else -> ((s1 * 0.55f + s2 * 0.45f) * env) + (sc * 0.45f)
+                }
 
-                // Per-voice dynamic pluck filter (bright metallic attack -> warm sustain)
-                val voiceAlpha = 0.14f + fEnv * 0.62f
+                // Per-voice dynamic pluck filter (character tuned per timbre)
+                val voiceAlpha = when (currentVoice) {
+                    VOICE_ANALOG_PAD -> 0.12f + fEnv * 0.24f
+                    VOICE_CHIPTUNE -> 0.42f + fEnv * 0.48f
+                    VOICE_CELESTA -> 0.28f + fEnv * 0.55f
+                    else -> 0.14f + fEnv * 0.62f
+                }
                 val filteredVoice = stringLpState[s] + voiceAlpha * (rawVoice - stringLpState[s])
                 stringLpState[s] = filteredVoice
 

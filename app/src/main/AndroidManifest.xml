@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- On-demand in-app update check (GitHub Releases / version.json) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Bluetooth LE MIDI Peripheral permissions (Android 6-11 legacy + Android 12+ scoped) -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
