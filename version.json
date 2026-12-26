@@ -1,7 +1,7 @@
 {
-  "versionCode": 4,
-  "versionName": "2.0.0",
+  "versionCode": 5,
+  "versionName": "2.1.0",
   "apkUrl": "https://github.com/ivnbcode/abllivemk2-devices/raw/main/OMNI-TOUCH_MkII_Android.apk",
   "releaseUrl": "https://github.com/ivnbcode/abllivemk2-devices/releases",
-  "changelog": "v2.0.0: Auto-Bass OM-84, Transposición ±6 ST, 4 bancos (32 pads), Arpegiador BPM, Grabador WAV estéreo, MIDI bidireccional (USB-OTG/BLE IN), Canales/CC/Clock, Pitch Bend táctil, 3 temas visuales y Android 15 (SDK 35)."
+  "changelog": "v2.1.0: Efecto vintage Bitcrush, Analog Fuzz y Crush+Fuzz en ritmos y Auto-Bass, deslizador Grit Ritmo + Master, ajuste automático de texto en botones y galería visual en README."
 }

@@ -69,6 +69,8 @@ class OmnichordSynthEngine(context: Context) {
     @Volatile var rhythmPatternIndex: Int = 0 // 0 = OFF, 1 = ROCK, 2 = BOSSA, 3 = DISCO, 4 = WALTZ, 5 = SLOW
     @Volatile var rhythmBpm: Float = 112f
     @Volatile var rhythmVolume: Float = 0.48f
+    @Volatile var rhythmFxMode: Int = RhythmVintageFx.MODE_OFF
+    @Volatile var rhythmGritAmount: Float = 0.55f
 
     // Pre-computed wavetables (shared read-only)
     private val harpWaveTable = FloatArray(TABLE_SIZE)
@@ -107,7 +109,7 @@ class OmnichordSynthEngine(context: Context) {
     private var padEnvLevel = 0f
     private var padLpState = 0f
 
-    // Analog Rhythm + OM-84 Auto-Bass synth state
+    // Analog Rhythm + OM-84 Auto-Bass + Vintage Bitcrush/Fuzz synth state
     private var rhythmStepPhase = 0f
     private var rhythmCurrentStep = 0
     private var kickEnv = 0f
@@ -122,6 +124,7 @@ class OmnichordSynthEngine(context: Context) {
     private var bassInc = 0f
     private var bassEnv = 0f
     private var bassLpState = 0f
+    private val rhythmVintageFx = RhythmVintageFx()
 
     // Stereo BBD Chorus circular buffer
     private val chorusBufSize = 4096
@@ -372,6 +375,7 @@ class OmnichordSynthEngine(context: Context) {
         rhythmStepPhase = 0f
         bassEnv = 0f
         pitchBendSemitones = 0f
+        rhythmVintageFx.reset()
     }
 
     private fun triggerDrumStep(step: Int, pattern: Int) {
@@ -680,9 +684,19 @@ class OmnichordSynthEngine(context: Context) {
                 bassOut = bassLpState * rhythmVolume * 0.68f
             }
 
+            // Apply vintage Bitcrush / Analog Fuzz effect to the OM-84 rhythm & Auto-Bass bus
+            val rhythmRaw = drumOut + bassOut
+            val rhythmFxOut = if (rhythmFxMode != RhythmVintageFx.MODE_OFF && rhythmGritAmount > 0.01f &&
+                (rhythmRaw != 0f || activePattern > 0)
+            ) {
+                rhythmVintageFx.processSample(rhythmRaw, rhythmFxMode, rhythmGritAmount)
+            } else {
+                rhythmRaw
+            }
+
             // Combine dry signal and apply Master Tone Filter
-            val dryInL = harpSumL + padOut + drumOut + bassOut
-            val dryInR = harpSumR + padOut + drumOut + bassOut
+            val dryInL = harpSumL + padOut + rhythmFxOut
+            val dryInR = harpSumR + padOut + rhythmFxOut
 
             masterLpL += masterAlpha * (dryInL - masterLpL)
             masterLpR += masterAlpha * (dryInR - masterLpR)

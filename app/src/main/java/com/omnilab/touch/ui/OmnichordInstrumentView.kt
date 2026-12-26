@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.omnilab.touch.audio.MusicTheory
 import com.omnilab.touch.audio.OmnichordSynthEngine
+import com.omnilab.touch.audio.RhythmVintageFx
 import com.omnilab.touch.audio.WavRecorder
 import com.omnilab.touch.midi.MidiOutputEngine
 import com.omnilab.touch.update.AppUpdateChecker
@@ -150,7 +151,7 @@ class OmnichordInstrumentView(
     private val drawerTabProRect = RectF()
     private val drawerTabAppRect = RectF()
     private val synthCloseBtnRect = RectF()
-    private val sliderRects = Array(10) { RectF() }
+    private val sliderRects = Array(12) { RectF() }
 
     // Tab 1 (MIDI DAW) Rectangles
     private val midiStatusBoxRect = RectF()
@@ -163,10 +164,11 @@ class OmnichordInstrumentView(
     private val btnMidiClockRect = RectF()
     private val btnMidiPanicRect = RectF()
 
-    // Tab 2 (PRO: Voices, Auto-Bass, Strum, Arp, WAV Recorder) Rectangles
+    // Tab 2 (PRO: Voices, Auto-Bass, Rhythm Vintage FX, Strum, Arp, WAV Recorder) Rectangles
     private val proStatusBoxRect = RectF()
     private val btnVoiceModeRect = RectF()
     private val btnAutoBassRect = RectF()
+    private val btnRhythmFxRect = RectF()
     private val btnAutoStrumModeRect = RectF()
     private val btnArpModeRect = RectF()
     private val btnWavRecordRect = RectF()
@@ -293,6 +295,9 @@ class OmnichordInstrumentView(
         synth.reverbMix = prefs.getFloat("reverb", 0.35f)
         synth.chordVolume = prefs.getFloat("chordVol", 0.45f)
         synth.rhythmVolume = prefs.getFloat("rhythmVol", 0.48f)
+        synth.rhythmFxMode = prefs.getInt("rhythmFxMode", RhythmVintageFx.MODE_OFF).coerceIn(0, 3)
+        synth.rhythmGritAmount = prefs.getFloat("rhythmGrit", 0.55f).coerceIn(0f, 1f)
+        synth.masterVolume = prefs.getFloat("masterVol", 0.88f).coerceIn(0.1f, 1f)
         synth.rhythmBpm = prefs.getFloat("bpm", 112f)
         synth.voiceMode = prefs.getInt("voiceMode", OmnichordSynthEngine.VOICE_OM84_HARP).coerceIn(0, 3)
         synth.autoBassEnabled = prefs.getBoolean("autoBassEnabled", true)
@@ -341,6 +346,9 @@ class OmnichordInstrumentView(
             .putFloat("reverb", synth.reverbMix)
             .putFloat("chordVol", synth.chordVolume)
             .putFloat("rhythmVol", synth.rhythmVolume)
+            .putInt("rhythmFxMode", synth.rhythmFxMode)
+            .putFloat("rhythmGrit", synth.rhythmGritAmount)
+            .putFloat("masterVol", synth.masterVolume)
             .putFloat("bpm", synth.rhythmBpm)
             .putInt("voiceMode", synth.voiceMode)
             .putBoolean("autoBassEnabled", synth.autoBassEnabled)
@@ -475,14 +483,14 @@ class OmnichordInstrumentView(
         val colW = (rightEdge - leftX - colGap) / 2f
         val rightX = leftX + colW + colGap
 
-        // Tab 0: 10 Synth Sliders in 2x5 grid
-        val sliderRowH = (gridBottom - gridTop) / 5f
-        for (i in 0 until 10) {
+        // Tab 0: 12 Synth Sliders in 2x6 grid
+        val sliderRowH = (gridBottom - gridTop) / 6f
+        for (i in 0 until 12) {
             val col = i % 2
             val row = i / 2
             val sx = if (col == 0) leftX else rightX
-            val sy = gridTop + row * sliderRowH + 2.5f * dp
-            sliderRects[i].set(sx, sy, sx + colW, sy + sliderRowH - 5f * dp)
+            val sy = gridTop + row * sliderRowH + 2f * dp
+            sliderRects[i].set(sx, sy, sx + colW, sy + sliderRowH - 4f * dp)
         }
 
         // Tab 1 (MIDI DAW): Status Box + 4 rows of 2 buttons (8 controls)
@@ -508,7 +516,7 @@ class OmnichordInstrumentView(
         btnMidiClockRect.set(leftX, mRow4, leftX + colW, gridBottom)
         btnMidiPanicRect.set(rightX, mRow4, rightEdge, gridBottom)
 
-        // Tab 2 (PRO) & Tab 3 (APP): Status Box + 3 rows (2 + 2 + full width)
+        // Tab 2 (PRO) & Tab 3 (APP): Status Box + 3 rows
         val boxH = (contentH * 0.28f).coerceIn(48f * dp, 84f * dp)
         proStatusBoxRect.set(leftX, gridTop, rightEdge, gridTop + boxH)
         updateStatusBoxRect.set(proStatusBoxRect)
@@ -520,11 +528,13 @@ class OmnichordInstrumentView(
         btnAutoBassRect.set(rightX, grid3Top, rightX + colW, grid3Top + row3H)
 
         val pRow2 = grid3Top + row3H + 8f * dp
-        btnAutoStrumModeRect.set(leftX, pRow2, leftX + colW, pRow2 + row3H)
+        btnRhythmFxRect.set(leftX, pRow2, leftX + colW, pRow2 + row3H)
         btnArpModeRect.set(rightX, pRow2, rightX + colW, pRow2 + row3H)
 
         val pRow3 = pRow2 + row3H + 8f * dp
-        btnWavRecordRect.set(leftX, pRow3, rightEdge, gridBottom)
+        val strumW = ((rightEdge - leftX - colGap) * 0.40f)
+        btnAutoStrumModeRect.set(leftX, pRow3, leftX + strumW, gridBottom)
+        btnWavRecordRect.set(btnAutoStrumModeRect.right + colGap, pRow3, rightEdge, gridBottom)
 
         // Tab 3 (APP) buttons
         btnThemeRect.set(leftX, grid3Top, leftX + colW, grid3Top + row3H)
@@ -949,7 +959,14 @@ class OmnichordInstrumentView(
 
         textBoldPaint.color = if (active) theme.btnActiveText else theme.btnInactiveText
         textBoldPaint.textAlign = Paint.Align.CENTER
-        textBoldPaint.textSize = (rect.height() * 0.30f).coerceIn(8f * dp, 12.5f * dp)
+        var textSize = (rect.height() * 0.30f).coerceIn(8f * dp, 12.5f * dp)
+        textBoldPaint.textSize = textSize
+        val maxLabelW = (rect.width() - 8f * dp).coerceAtLeast(16f * dp)
+        val measuredW = textBoldPaint.measureText(label)
+        if (measuredW > maxLabelW && measuredW > 0f) {
+            textSize = (textSize * (maxLabelW / measuredW)).coerceAtLeast(6.8f * dp)
+            textBoldPaint.textSize = textSize
+        }
         canvas.drawText(
             label,
             rect.centerX(),
@@ -1219,13 +1236,17 @@ class OmnichordInstrumentView(
         drawSliderControl(canvas, sliderRects[4], "REVERB SALA", synth.reverbMix, "${(synth.reverbMix * 100).toInt()}%", 0xFF9E6BE8.toInt())
         drawSliderControl(canvas, sliderRects[5], "VOL. ÓRGANO", synth.chordVolume, "${(synth.chordVolume * 100).toInt()}%", 0xFFE86A38.toInt())
         drawSliderControl(canvas, sliderRects[6], "VOL. RITMO", synth.rhythmVolume, "${(synth.rhythmVolume * 100).toInt()}%", 0xFF52C466.toInt())
+        val fxName = RhythmVintageFx.MODE_NAMES[synth.rhythmFxMode.coerceIn(0, 3)]
+        val gritValText = if (synth.rhythmFxMode == RhythmVintageFx.MODE_OFF) "OFF" else "$fxName ${(synth.rhythmGritAmount * 100).toInt()}%"
+        drawSliderControl(canvas, sliderRects[7], "GRIT RITMO", synth.rhythmGritAmount, gritValText, 0xFFFF7B3A.toInt())
         val bpmNorm = ((synth.rhythmBpm - 70f) / 90f).coerceIn(0f, 1f)
-        drawSliderControl(canvas, sliderRects[7], "TEMPO BPM", bpmNorm, "${synth.rhythmBpm.toInt()} BPM", 0xFF52C466.toInt())
+        drawSliderControl(canvas, sliderRects[8], "TEMPO BPM", bpmNorm, "${synth.rhythmBpm.toInt()} BPM", 0xFF52C466.toInt())
         val octNorm = ((baseOctave - 2) / 2f).coerceIn(0f, 1f)
-        drawSliderControl(canvas, sliderRects[8], "OCTAVA BASE", octNorm, "OCT $baseOctave", 0xFFE0567E.toInt())
+        drawSliderControl(canvas, sliderRects[9], "OCTAVA BASE", octNorm, "OCT $baseOctave", 0xFFE0567E.toInt())
         val transNorm = ((transposeSemitones + 6) / 12f).coerceIn(0f, 1f)
         val transLabel = if (transposeSemitones > 0) "+$transposeSemitones ST" else "$transposeSemitones ST"
-        drawSliderControl(canvas, sliderRects[9], "TRANSPOSICIÓN", transNorm, transLabel, 0xFF42B8D4.toInt())
+        drawSliderControl(canvas, sliderRects[10], "TRANSPOSICIÓN", transNorm, transLabel, 0xFF42B8D4.toInt())
+        drawSliderControl(canvas, sliderRects[11], "VOL. MASTER", synth.masterVolume, "${(synth.masterVolume * 100).toInt()}%", 0xFFEAE2D6.toInt())
     }
 
     private fun drawMidiDawTab(canvas: Canvas) {
@@ -1305,20 +1326,21 @@ class OmnichordInstrumentView(
         textMonoPaint.textSize = ts
 
         val voiceName = OmnichordSynthEngine.VOICE_NAMES[synth.voiceMode.coerceIn(0, 3)]
+        val fxModeName = RhythmVintageFx.MODE_NAMES[synth.rhythmFxMode.coerceIn(0, 3)]
         textMonoPaint.color = 0xFF48F5C8.toInt()
-        canvas.drawText(
-            "Voz: $voiceName | Auto-Bass: ${if (synth.autoBassEnabled) "ON" else "OFF"} | Banco: B${activeBank + 1}/4",
-            proStatusBoxRect.left + 10f * dp,
-            proStatusBoxRect.top + lineH * 0.78f,
-            textMonoPaint
+        drawClippedMonoLine(
+            canvas,
+            "Voz: $voiceName | Auto-Bass: ${if (synth.autoBassEnabled) "ON" else "OFF"} | FX Ritmo: $fxModeName",
+            proStatusBoxRect,
+            proStatusBoxRect.top + lineH * 0.78f
         )
 
         textMonoPaint.color = 0xFFD9C7A3.toInt()
-        canvas.drawText(
-            "Pitch Bend táctil: desliza horizontalmente en el Strumplate (±2 ST)",
-            proStatusBoxRect.left + 10f * dp,
-            proStatusBoxRect.top + lineH * 1.75f,
-            textMonoPaint
+        drawClippedMonoLine(
+            canvas,
+            "Pitch Bend táctil: desliza horizontal en Strumplate (±2 ST) | Banco B${activeBank + 1}/4",
+            proStatusBoxRect,
+            proStatusBoxRect.top + lineH * 1.75f
         )
 
         textMonoPaint.color = if (wavRecorder.isRecording) 0xFFFF6B86.toInt() else 0xFFA2F5DF.toInt()
@@ -1334,16 +1356,16 @@ class OmnichordInstrumentView(
         drawToggleBtn(
             canvas,
             btnAutoBassRect,
-            if (synth.autoBassEnabled) "🎸 AUTO-BASS OM-84: ON" else "🎸 AUTO-BASS OM-84: OFF",
+            if (synth.autoBassEnabled) "🎸 AUTO-BASS: ON" else "🎸 AUTO-BASS: OFF",
             synth.autoBassEnabled,
             0xFFD9A738.toInt()
         )
         drawToggleBtn(
             canvas,
-            btnAutoStrumModeRect,
-            "⚡ RASGUEO: ${autoStrumModeNames[autoStrumMode]}",
-            autoStrumMode != 0,
-            0xFF5A95E8.toInt()
+            btnRhythmFxRect,
+            "📻 FX RITMO: $fxModeName",
+            synth.rhythmFxMode != RhythmVintageFx.MODE_OFF,
+            0xFFFF7B3A.toInt()
         )
         drawToggleBtn(
             canvas,
@@ -1352,12 +1374,19 @@ class OmnichordInstrumentView(
             arpMode > 0,
             0xFF9E6BE8.toInt()
         )
+        drawToggleBtn(
+            canvas,
+            btnAutoStrumModeRect,
+            "⚡ ${autoStrumModeNames[autoStrumMode]}",
+            autoStrumMode != 0,
+            0xFF5A95E8.toInt()
+        )
 
         val recBtnLabel = if (wavRecorder.isRecording) {
             val s = wavRecorder.getElapsedSeconds()
-            String.format(Locale.US, "⏹ DETENER Y GUARDAR WAV (%02d:%02d)", s / 60, s % 60)
+            String.format(Locale.US, "⏹ GUARDAR WAV (%02d:%02d)", s / 60, s % 60)
         } else {
-            "⏺ GRABAR AUDIO INTERNO A WAV (Music/OMNI-TOUCH)"
+            "⏺ GRABAR WAV ESTÉREO"
         }
         drawToggleBtn(canvas, btnWavRecordRect, recBtnLabel, wavRecorder.isRecording, 0xFFFF4D6D.toInt())
     }
@@ -1757,6 +1786,14 @@ class OmnichordInstrumentView(
                 synth.autoBassEnabled = !synth.autoBassEnabled
                 saveSynthPrefs(); triggerHapticTick(); invalidate()
             }
+            btnRhythmFxRect.contains(x, y) -> {
+                val nextMode = (synth.rhythmFxMode + 1) % RhythmVintageFx.MODE_NAMES.size
+                synth.rhythmFxMode = nextMode
+                if (nextMode != RhythmVintageFx.MODE_OFF && synth.rhythmGritAmount < 0.2f) {
+                    synth.rhythmGritAmount = 0.55f
+                }
+                saveSynthPrefs(); triggerHapticTick(); invalidate()
+            }
             btnAutoStrumModeRect.contains(x, y) -> {
                 autoStrumMode = (autoStrumMode + 1) % autoStrumModeNames.size
                 saveSynthPrefs(); triggerHapticTick(); invalidate()
@@ -1933,23 +1970,30 @@ class OmnichordInstrumentView(
             5 -> synth.chordVolume = norm
             6 -> synth.rhythmVolume = norm
             7 -> {
+                synth.rhythmGritAmount = norm
+                if (norm > 0.04f && synth.rhythmFxMode == RhythmVintageFx.MODE_OFF) {
+                    synth.rhythmFxMode = RhythmVintageFx.MODE_BITCRUSH
+                }
+            }
+            8 -> {
                 synth.rhythmBpm = (70f + norm * 90f)
                 midi.setMidiClockState(synth.rhythmPatternIndex > 0, synth.rhythmBpm)
             }
-            8 -> {
+            9 -> {
                 val newOct = (2 + (norm * 2.99f).toInt()).coerceIn(2, 4)
                 if (newOct != baseOctave) {
                     baseOctave = newOct
                     recalculateChordAudio(triggerPad = false)
                 }
             }
-            9 -> {
+            10 -> {
                 val newTrans = (-6 + (norm * 12.99f).toInt()).coerceIn(-6, 6)
                 if (newTrans != transposeSemitones) {
                     transposeSemitones = newTrans
                     recalculateChordAudio(triggerPad = false)
                 }
             }
+            11 -> synth.masterVolume = (0.10f + norm * 0.90f).coerceIn(0.10f, 1.0f)
         }
         invalidate()
     }
