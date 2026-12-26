@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Process
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
 
@@ -17,11 +18,12 @@ import kotlin.math.tanh
  * Designed to run with < 2-3% CPU usage even on low-end ARM processors.
  *
  * Features:
- * - 16 polyphonic Sonic String voices (band-limited wavetable + octave chime + dynamic SVF/1-pole filter)
+ * - 16 polyphonic Sonic String voices (4 selectable timbres + smooth horizontal pitch bend)
  * - 5-voice warm vintage Chord Hold accompaniment organ + sub-bass
- * - Built-in OM-84 style analog drum/rhythm synthesizer (Rock, Bossa, Disco, Waltz, Slow Rock)
+ * - Built-in OM-84 style analog drum/rhythm synthesizer + synced Auto-Bass walking bassline
  * - Stereo BBD (Bucket-Brigade) Chorus & lightweight Schroeder Reverb
  * - Automatic idle sleep in the DSP loop when no voices or effects are active
+ * - Lock-free WAV stereo recording tap
  */
 class OmnichordSynthEngine(context: Context) {
 
@@ -52,11 +54,21 @@ class OmnichordSynthEngine(context: Context) {
     @Volatile var chordPadEnabled: Boolean = true
     @Volatile var chordGateActive: Boolean = false
     @Volatile var voiceMode: Int = VOICE_OM84_HARP
+    @Volatile var autoBassEnabled: Boolean = true
+    @Volatile var pitchBendSemitones: Float = 0f // Smooth +/-2 semitones horizontal bend
+
+    // Active chord metadata for OM-84 Auto-Bass sync
+    @Volatile var activeRootSemitone: Int = 0
+    @Volatile var activeChordTypeIdx: Int = 0
+    @Volatile var transposeSemitones: Int = 0
+
+    // Optional lock-free WAV recorder tap
+    @Volatile var wavRecorder: WavRecorder? = null
 
     // OM-84 Vintage Rhythm Box state
     @Volatile var rhythmPatternIndex: Int = 0 // 0 = OFF, 1 = ROCK, 2 = BOSSA, 3 = DISCO, 4 = WALTZ, 5 = SLOW
     @Volatile var rhythmBpm: Float = 112f
-    @Volatile var rhythmVolume: Float = 0.42f
+    @Volatile var rhythmVolume: Float = 0.48f
 
     // Pre-computed wavetables (shared read-only)
     private val harpWaveTable = FloatArray(TABLE_SIZE)
@@ -68,6 +80,7 @@ class OmnichordSynthEngine(context: Context) {
     // Automatic DSP idle sleep tail counter (avoids running effects on pure silence)
     private var idleTailFrames = 0
     private val maxIdleTailFrames: Int
+    private var smoothedPitchFactor = 1.0f
 
     // 16 Sonic Strings voice state arrays (Zero-allocation)
     private val stringActive = BooleanArray(NUM_STRINGS)
@@ -94,7 +107,7 @@ class OmnichordSynthEngine(context: Context) {
     private var padEnvLevel = 0f
     private var padLpState = 0f
 
-    // Analog Rhythm synth state
+    // Analog Rhythm + OM-84 Auto-Bass synth state
     private var rhythmStepPhase = 0f
     private var rhythmCurrentStep = 0
     private var kickEnv = 0f
@@ -105,6 +118,10 @@ class OmnichordSynthEngine(context: Context) {
     private var hatEnv = 0f
     private var hatDecayMul = 0.992f
     private var lfsrState = 0xACE1u
+    private var bassPhase = 0f
+    private var bassInc = 0f
+    private var bassEnv = 0f
+    private var bassLpState = 0f
 
     // Stereo BBD Chorus circular buffer
     private val chorusBufSize = 4096
@@ -262,6 +279,7 @@ class OmnichordSynthEngine(context: Context) {
 
             while (isRunning) {
                 renderStereoBlock(pcmBlock, framesPerBlock)
+                wavRecorder?.offerPcmBlock(pcmBlock, pcmBlock.size)
                 val written = track.write(pcmBlock, 0, pcmBlock.size)
                 if (written < 0) {
                     break
@@ -345,13 +363,15 @@ class OmnichordSynthEngine(context: Context) {
     }
 
     /**
-     * Instant Off (classic OM-84 stop): silences chord hold gate and rhythm box immediately.
+     * Instant Off (classic OM-84 stop): silences chord hold gate, rhythm box, and Auto-Bass immediately.
      */
     fun stopAllSustained() {
         chordGateActive = false
         rhythmPatternIndex = 0
         rhythmCurrentStep = 0
         rhythmStepPhase = 0f
+        bassEnv = 0f
+        pitchBendSemitones = 0f
     }
 
     private fun triggerDrumStep(step: Int, pattern: Int) {
@@ -386,6 +406,22 @@ class OmnichordSynthEngine(context: Context) {
                 triggerHat(closed = step != 14, vel = if (step % 2 == 0) 0.52f else 0.34f)
             }
         }
+
+        // OM-84 Auto-Bass synchronized walking bassline
+        if (autoBassEnabled && (chordGateActive || chordPadEnabled)) {
+            val bassMidi = MusicTheory.getAutoBassMidi(
+                rootSemitone = activeRootSemitone,
+                chordTypeIdx = activeChordTypeIdx,
+                step = step,
+                pattern = pattern,
+                transposeSemitones = transposeSemitones
+            )
+            if (bassMidi in 24..64) {
+                val freq = MusicTheory.MIDI_FREQS[bassMidi]
+                bassInc = (freq * TABLE_SIZE) / sampleRate
+                bassEnv = if (step == 0 || step == 8) 0.92f else 0.72f
+            }
+        }
     }
 
     private fun triggerKick(vel: Float) {
@@ -406,7 +442,7 @@ class OmnichordSynthEngine(context: Context) {
         val activePattern = rhythmPatternIndex
         val shouldPlayPad = chordPadEnabled && chordGateActive
 
-        var anySourceActive = shouldPlayPad || padEnvLevel > 0.0003f ||
+        var anySourceActive = shouldPlayPad || padEnvLevel > 0.0003f || bassEnv > 0.0005f ||
             activePattern > 0 || kickEnv > 0.0005f || snareEnv > 0.0005f || hatEnv > 0.0005f
         if (!anySourceActive) {
             for (s in 0 until NUM_STRINGS) {
@@ -436,6 +472,7 @@ class OmnichordSynthEngine(context: Context) {
         val rMix = reverbMix
         val cMix = chorusMix
         val currentVoice = voiceMode
+        val targetPitchFactor = 2.0.pow((pitchBendSemitones.coerceIn(-2f, 2f) / 12.0)).toFloat()
 
         // Envelope multipliers per sample
         val sustainSec = sustainSeconds.coerceIn(0.12f, 4.0f)
@@ -452,6 +489,7 @@ class OmnichordSynthEngine(context: Context) {
         } else {
             1.0f / (0.0035f * sr)
         }
+        val bassDecayMul = (1.0f - (8.5f / sr)).coerceIn(0.995f, 0.9999f)
 
         // Select primary wavetable for active voice mode
         val primaryTable = when (currentVoice) {
@@ -477,6 +515,9 @@ class OmnichordSynthEngine(context: Context) {
         val maxSteps = if (activePattern == 4) 12 else 16 // Waltz uses 12 steps (3/4)
 
         for (frame in 0 until numFrames) {
+            smoothedPitchFactor += (targetPitchFactor - smoothedPitchFactor) * 0.006f
+            val bendMul = smoothedPitchFactor
+
             var harpSumL = 0f
             var harpSumR = 0f
 
@@ -510,16 +551,16 @@ class OmnichordSynthEngine(context: Context) {
                 val s2 = primaryTable[p2.toInt() and TABLE_MASK]
                 val sc = chimeWaveTable[pc.toInt() and TABLE_MASK] * stringChimeEnv[s]
 
-                // Advance phases
-                var nextP1 = p1 + stringPhaseInc1[s]
+                // Advance phases (with smooth horizontal pitch bend)
+                var nextP1 = p1 + stringPhaseInc1[s] * bendMul
                 if (nextP1 >= TABLE_SIZE) nextP1 -= TABLE_SIZE
                 stringPhase1[s] = nextP1
 
-                var nextP2 = p2 + stringPhaseInc2[s]
+                var nextP2 = p2 + stringPhaseInc2[s] * bendMul
                 if (nextP2 >= TABLE_SIZE) nextP2 -= TABLE_SIZE
                 stringPhase2[s] = nextP2
 
-                var nextPc = pc + stringChimeInc[s]
+                var nextPc = pc + stringChimeInc[s] * bendMul
                 if (nextPc >= TABLE_SIZE) nextPc -= TABLE_SIZE
                 stringChimePhase[s] = nextPc
 
@@ -582,7 +623,7 @@ class OmnichordSynthEngine(context: Context) {
                 padOut = padLpState * chordGain
             }
 
-            // 3. Render Analog Rhythm Box (if active)
+            // 3. Render Analog Rhythm Box & OM-84 Auto-Bass (if active)
             var drumOut = 0f
             if (activePattern > 0) {
                 rhythmStepPhase += stepInc
@@ -626,9 +667,22 @@ class OmnichordSynthEngine(context: Context) {
                 drumOut *= rhythmVolume
             }
 
+            // Analog OM-84 Auto-Bass voice (punchy low-passed bass wave)
+            var bassOut = 0f
+            if (bassEnv > 0.0005f) {
+                val bIdx = bassPhase.toInt() and TABLE_MASK
+                val rawBass = (sineWaveTable[bIdx] * 0.62f + organWaveTable[bIdx] * 0.38f) * bassEnv
+                bassPhase += bassInc
+                if (bassPhase >= TABLE_SIZE) bassPhase -= TABLE_SIZE
+                val bAlpha = 0.09f + bassEnv * 0.25f
+                bassLpState += bAlpha * (rawBass - bassLpState)
+                bassEnv *= bassDecayMul
+                bassOut = bassLpState * rhythmVolume * 0.68f
+            }
+
             // Combine dry signal and apply Master Tone Filter
-            val dryInL = harpSumL + padOut + drumOut
-            val dryInR = harpSumR + padOut + drumOut
+            val dryInL = harpSumL + padOut + drumOut + bassOut
+            val dryInR = harpSumR + padOut + drumOut + bassOut
 
             masterLpL += masterAlpha * (dryInL - masterLpL)
             masterLpR += masterAlpha * (dryInR - masterLpR)

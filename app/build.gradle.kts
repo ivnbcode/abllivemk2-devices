@@ -5,15 +5,15 @@ plugins {
 
 android {
     namespace = "com.omnilab.touch"
-    compileSdk = 34
-    buildToolsVersion = "34.0.0"
+    compileSdk = 35
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "com.omnilab.touch"
         minSdk = 21
-        targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        targetSdk = 35
+        versionCode = 4
+        versionName = "2.0.0"
     }
 
     buildTypes {

@@ -119,11 +119,12 @@ object MusicTheory {
         chordTypeIdx: Int,
         baseOctave: Int,
         outMidi: IntArray,
-        outFreqs: FloatArray
+        outFreqs: FloatArray,
+        transposeSemitones: Int = 0
     ) {
         val chordDef = CHORD_TYPES[chordTypeIdx.coerceIn(0, NUM_CHORD_TYPES - 1)]
         val intervals = chordDef.intervals
-        val baseMidi = (baseOctave + 1) * 12 + rootSemitone
+        val baseMidi = (baseOctave + 1) * 12 + rootSemitone + transposeSemitones
 
         var octaveOffset = 0
         var intervalIdx = 0
@@ -151,12 +152,13 @@ object MusicTheory {
         rootSemitone: Int,
         chordTypeIdx: Int,
         outFreqs: FloatArray,
-        outMidi: IntArray? = null
+        outMidi: IntArray? = null,
+        transposeSemitones: Int = 0
     ): Int {
         val chordDef = CHORD_TYPES[chordTypeIdx.coerceIn(0, NUM_CHORD_TYPES - 1)]
         val intervals = chordDef.intervals
-        val bassMidi = (36 + rootSemitone).coerceIn(24, 96)
-        val baseMidi = (48 + rootSemitone).coerceIn(36, 96)
+        val bassMidi = (36 + rootSemitone + transposeSemitones).coerceIn(24, 96)
+        val baseMidi = (48 + rootSemitone + transposeSemitones).coerceIn(36, 96)
 
         outFreqs[0] = MIDI_FREQS[bassMidi]
         outMidi?.set(0, bassMidi)
@@ -166,5 +168,139 @@ object MusicTheory {
             outMidi?.set(i + 1, m)
         }
         return intervals.size + 1
+    }
+
+    /**
+     * Classic Suzuki Omnichord OM-84 Auto-Bass / Walking Bass note generator.
+     * Returns MIDI pitch for the active step, or -1 if no bass note hits on this step.
+     */
+    fun getAutoBassMidi(
+        rootSemitone: Int,
+        chordTypeIdx: Int,
+        step: Int,
+        pattern: Int,
+        transposeSemitones: Int = 0
+    ): Int {
+        val chordDef = CHORD_TYPES[chordTypeIdx.coerceIn(0, NUM_CHORD_TYPES - 1)]
+        val intervals = chordDef.intervals
+        val third = if (intervals.size > 1) intervals[1] else 4
+        val fifth = if (intervals.size > 2) intervals[2] else 7
+        val rootMidi = 36 + rootSemitone + transposeSemitones
+
+        val offset = when (pattern) {
+            1 -> when (step) { // ROCK
+                0 -> 0
+                6 -> fifth
+                8 -> 0
+                10 -> third
+                14 -> fifth
+                else -> return -1
+            }
+            2 -> when (step) { // BOSSA NOVA (Root - 5th pulse)
+                0 -> 0
+                3 -> 0
+                4 -> fifth
+                7 -> fifth
+                8 -> 0
+                11 -> third
+                12 -> fifth
+                15 -> 12
+                else -> return -1
+            }
+            3 -> when (step) { // DISCO (Octave pumping bass)
+                0, 4, 8, 12 -> 0
+                2, 6, 10, 14 -> 12
+                else -> return -1
+            }
+            4 -> when (step) { // WALTZ (3/4 Oom-Pah-Pah)
+                0 -> 0
+                4 -> fifth
+                8 -> third
+                else -> return -1
+            }
+            5 -> when (step) { // SLOW ROCK (Ballad walking)
+                0 -> 0
+                4 -> third
+                8 -> fifth
+                12 -> if (intervals.size > 3) intervals[3] else 12
+                else -> return -1
+            }
+            else -> return -1
+        }
+        return (rootMidi + offset).coerceIn(24, 64)
+    }
+
+    /**
+     * Zero-allocation real-time MIDI chord detector from a 128-note boolean bitmask.
+     * Returns packed `(rootIdx shl 4) or typeIdx`, or -1 if no notes are held.
+     */
+    fun detectChordFromMidiNotes(heldNotes: BooleanArray, fallbackTypeIdx: Int = 0): Int {
+        var pitchClassMask = 0
+        var lowestNote = -1
+        var uniqueCount = 0
+
+        val limit = heldNotes.size.coerceAtMost(128)
+        for (n in 0 until limit) {
+            if (heldNotes[n]) {
+                if (lowestNote == -1) lowestNote = n
+                val bit = 1 shl (n % 12)
+                if ((pitchClassMask and bit) == 0) {
+                    pitchClassMask = pitchClassMask or bit
+                    uniqueCount++
+                }
+            }
+        }
+        if (lowestNote == -1) return -1
+
+        val lowestPc = lowestNote % 12
+        if (uniqueCount == 1) {
+            val rootIdx = findDisplayRootIndexBySemitone(lowestPc)
+            return (rootIdx shl 4) or fallbackTypeIdx.coerceIn(0, NUM_CHORD_TYPES - 1)
+        }
+
+        var bestScore = Int.MIN_VALUE
+        var bestRootIdx = findDisplayRootIndexBySemitone(lowestPc)
+        var bestTypeIdx = fallbackTypeIdx.coerceIn(0, NUM_CHORD_TYPES - 1)
+
+        for (rIdx in 0 until NUM_ROOTS) {
+            val rootPc = DISPLAY_ROOTS[rIdx].semitone
+            if ((pitchClassMask and (1 shl rootPc)) == 0) continue
+
+            for (tIdx in 0 until NUM_CHORD_TYPES) {
+                val intervals = CHORD_TYPES[tIdx].intervals
+                var chordMask = 0
+                var matched = 0
+                for (i in intervals.indices) {
+                    val pc = (rootPc + intervals[i]) % 12
+                    val bit = 1 shl pc
+                    chordMask = chordMask or bit
+                    if ((pitchClassMask and bit) != 0) matched++
+                }
+
+                // Count extra held pitch classes outside this chord
+                val extraBits = pitchClassMask and chordMask.inv()
+                val extraCount = Integer.bitCount(extraBits)
+                val missingCount = intervals.size - matched
+
+                var score = matched * 12 - missingCount * 7 - extraCount * 10
+                if (rootPc == lowestPc) score += 6 // Prefer root position over inversion on ties
+                if (missingCount == 0 && extraCount == 0) score += 15 // Exact match bonus
+
+                if (score > bestScore) {
+                    bestScore = score
+                    bestRootIdx = rIdx
+                    bestTypeIdx = tIdx
+                }
+            }
+        }
+        return (bestRootIdx shl 4) or bestTypeIdx
+    }
+
+    fun findDisplayRootIndexBySemitone(semitone: Int): Int {
+        val target = ((semitone % 12) + 12) % 12
+        for (i in DISPLAY_ROOTS.indices) {
+            if (DISPLAY_ROOTS[i].semitone == target) return i
+        }
+        return 5 // C fallback
     }
 }

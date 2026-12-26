@@ -89,4 +89,62 @@ class MusicTheoryTest {
         assertEquals(5, seventhCount)
         assertArrayEquals(intArrayOf(43, 55, 59, 62, 65), midi.sliceArray(0 until seventhCount))
     }
+
+    @Test
+    fun transposeShiftsStrumPlateAndChordVoicingAccurately() {
+        val midiNormal = IntArray(MusicTheory.NUM_STRINGS)
+        val midiUp3 = IntArray(MusicTheory.NUM_STRINGS)
+        val freqs = FloatArray(MusicTheory.NUM_STRINGS)
+
+        MusicTheory.fillStrumPlateNotes(0, 0, 3, midiNormal, freqs, transposeSemitones = 0)
+        MusicTheory.fillStrumPlateNotes(0, 0, 3, midiUp3, freqs, transposeSemitones = 3)
+
+        for (i in 0 until MusicTheory.NUM_STRINGS) {
+            assertEquals(midiNormal[i] + 3, midiUp3[i])
+        }
+    }
+
+    @Test
+    fun autoBassGeneratesValidPatternNotesAndRespectsSilenceSteps() {
+        // Disco pattern hits root on 0 and octave on 2
+        val rootStep = MusicTheory.getAutoBassMidi(0, 0, step = 0, pattern = 3, transposeSemitones = 0)
+        val octStep = MusicTheory.getAutoBassMidi(0, 0, step = 2, pattern = 3, transposeSemitones = 0)
+        val silentStep = MusicTheory.getAutoBassMidi(0, 0, step = 1, pattern = 3, transposeSemitones = 0)
+
+        assertEquals(36, rootStep) // C2
+        assertEquals(48, octStep) // C3
+        assertEquals(-1, silentStep)
+        assertEquals(-1, MusicTheory.getAutoBassMidi(0, 0, step = 0, pattern = 0))
+    }
+
+    @Test
+    fun midiChordDetectorRecognizesTriadsSeventhsAndSingleNotes() {
+        val held = BooleanArray(128)
+
+        // Empty -> -1
+        assertEquals(-1, MusicTheory.detectChordFromMidiNotes(held))
+
+        // C Major (C4=60, E4=64, G4=67) -> rootIdx=5 (C), typeIdx=0 (Major)
+        held[60] = true; held[64] = true; held[67] = true
+        val cMaj = MusicTheory.detectChordFromMidiNotes(held)
+        assertEquals("C", MusicTheory.getChordSymbol(cMaj ushr 4, cMaj and 0x0F))
+
+        // G7 (G3=55, B3=59, D4=62, F4=65)
+        held.fill(false)
+        held[55] = true; held[59] = true; held[62] = true; held[65] = true
+        val g7 = MusicTheory.detectChordFromMidiNotes(held)
+        assertEquals("G7", MusicTheory.getChordSymbol(g7 ushr 4, g7 and 0x0F))
+
+        // A Minor (A3=57, C4=60, E4=64)
+        held.fill(false)
+        held[57] = true; held[60] = true; held[64] = true
+        val am = MusicTheory.detectChordFromMidiNotes(held)
+        assertEquals("Am", MusicTheory.getChordSymbol(am ushr 4, am and 0x0F))
+
+        // Single F note with fallback Minor -> Fm
+        held.fill(false)
+        held[53] = true
+        val singleF = MusicTheory.detectChordFromMidiNotes(held, fallbackTypeIdx = 1)
+        assertEquals("Fm", MusicTheory.getChordSymbol(singleF ushr 4, singleF and 0x0F))
+    }
 }

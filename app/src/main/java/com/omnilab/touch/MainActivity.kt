@@ -22,6 +22,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Toast
 import com.omnilab.touch.audio.OmnichordSynthEngine
+import com.omnilab.touch.audio.WavRecorder
 import com.omnilab.touch.midi.MidiOutputEngine
 import com.omnilab.touch.ui.OmnichordInstrumentView
 import com.omnilab.touch.update.AppUpdateChecker
@@ -34,6 +35,7 @@ class MainActivity : Activity() {
     }
 
     private lateinit var synthEngine: OmnichordSynthEngine
+    private lateinit var wavRecorder: WavRecorder
     private lateinit var midiEngine: MidiOutputEngine
     private lateinit var updateChecker: AppUpdateChecker
     private lateinit var instrumentView: OmnichordInstrumentView
@@ -57,12 +59,36 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         synthEngine = OmnichordSynthEngine(applicationContext)
+        wavRecorder = WavRecorder(
+            context = applicationContext,
+            sampleRate = synthEngine.sampleRate,
+            blockShortsCapacity = synthEngine.framesPerBlock * 2,
+            onStateChanged = { msg ->
+                runOnUiThread {
+                    if (::instrumentView.isInitialized) {
+                        instrumentView.invalidate()
+                    }
+                    if (msg.startsWith("WAV guardado:") || msg.startsWith("Error")) {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        )
+        synthEngine.wavRecorder = wavRecorder
+
         midiEngine = MidiOutputEngine(
             context = applicationContext,
             onStatusChanged = {
                 runOnUiThread {
                     if (::instrumentView.isInitialized) {
                         instrumentView.invalidate()
+                    }
+                }
+            },
+            onExternalChordDetected = { rootIdx, typeIdx ->
+                runOnUiThread {
+                    if (::instrumentView.isInitialized) {
+                        instrumentView.applyExternalMidiChord(rootIdx, typeIdx)
                     }
                 }
             }
@@ -82,6 +108,7 @@ class MainActivity : Activity() {
             context = this,
             synth = synthEngine,
             midi = midiEngine,
+            wavRecorder = wavRecorder,
             updateChecker = updateChecker,
             onToggleOrientation = { toggleScreenOrientation() },
             onRequestToggleBleMidi = { handleToggleBleMidi() },
@@ -264,6 +291,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        wavRecorder.stopRecording()
         midiEngine.release()
         synthEngine.stop()
         super.onDestroy()

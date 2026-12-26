@@ -1,96 +1,95 @@
-# OMNI-TOUCH MkII — Omnichord Nativo para Android
+# OMNI-TOUCH MkII (`v2.0.0`) — Omnichord Nativo Pro para Android
 
-Aplicación nativa de Android (**Kotlin puro + AudioTrack PCM de baja latencia + Canvas multitouch + BLE/USB MIDI**) inspirada en el **Suzuki Omnichord (OM-27 / OM-84)**, diseñada para teléfonos y tablets Android.
+Aplicación nativa de Android (**Kotlin puro + AudioTrack PCM de baja latencia + Canvas multitouch + MIDI bidireccional BLE/USB**) inspirada en el **Suzuki Omnichord (OM-27 / OM-84)**, diseñada para teléfonos y tablets Android (`API 21 – Android 15 / SDK 35`).
 
-Funciona tanto como **instrumento autónomo de ultra-baja latencia** como **controlador MIDI inalámbrico (Bluetooth LE MIDI) y USB MIDI** para **Ableton Live** y otros DAWs, manteniendo un APK ultracompacto (**~61 KB**) y cero asignaciones de memoria (`0 GC`) en los hilos críticos de audio y MIDI.
+Funciona como **instrumento autónomo de ultra-baja latencia con grabador WAV estéreo**, y como **estación MIDI bidireccional** (transmite notas, CC, Pitch Bend y MIDI Clock a **Ableton Live / DAWs**, y detecta acordes en tiempo real desde teclados MIDI USB-OTG o BLE), manteniendo **0 dependencias externas en runtime** y un APK ultracompacto (**< 100 KB**).
 
 ---
 
 ## Instalación rápida (APK listo para usar)
 
-1. Descarga [**`OMNI-TOUCH_MkII_Android.apk`**](./OMNI-TOUCH_MkII_Android.apk) en tu teléfono o tablet Android (**Android 5.0 / API 21 en adelante**).
-2. Permite la instalación desde orígenes desconocidos si Android lo solicita e instala el paquete `com.omnilab.touch`.
+1. Descarga [**`OMNI-TOUCH_MkII_Android.apk`**](./OMNI-TOUCH_MkII_Android.apk) en tu teléfono o tablet Android (**Android 5.0 / API 21 hasta Android 15 / API 35**).
+2. Instala el paquete `com.omnilab.touch` y disfruta de actualizaciones bajo demanda desde **`MENÚ` → `⚙ APP` → `Buscar actualización`**.
 
 ---
 
 ## Arquitectura y estructura del proyecto
 
 ```text
-├── OMNI-TOUCH_MkII_Android.apk                 # APK Release minificado y firmado listo para instalar (v1.2.0)
-├── version.json                                # Manifiesto de versión para el actualizador dentro de la app
-├── build.gradle.kts                            # Configuración Gradle raíz (AGP 8.2.2, Kotlin 1.9.22)
-├── settings.gradle.kts                         # Proyecto Gradle OmniTouchAndroid (:app)
-├── gradle.properties                           # Parámetros multiplataforma de Gradle/Android
-├── gradlew / gradlew.bat                       # Gradle Wrapper 8.5
-├── .github/workflows/android-ci.yml            # CI en GitHub Actions (tests + build Debug/Release)
+├── OMNI-TOUCH_MkII_Android.apk                     # APK Release minificado y firmado (v2.0.0)
+├── version.json                                    # Manifiesto para el actualizador dentro de la app
+├── build.gradle.kts                                # Configuración Gradle raíz (AGP 8.2.2, Kotlin 1.9.22)
+├── settings.gradle.kts                             # Proyecto Gradle OmniTouchAndroid (:app)
+├── gradle.properties                               # Configuración multiplataforma Gradle + SDK 35
+├── gradlew / gradlew.bat                           # Gradle Wrapper 8.5
+├── .github/workflows/
+│   ├── android-ci.yml                              # CI: pruebas unitarias, Android Lint y APK Debug/Release
+│   └── release.yml                                 # Publicación automática de GitHub Release en tags v*.*.*
 └── app/
-    ├── build.gradle.kts                        # SDK 21..34, R8 minify + shrinkResources, 0 dependencias runtime
-    ├── proguard-rules.pro                      # Reglas de optimización R8/ProGuard
+    ├── build.gradle.kts                            # minSdk 21, targetSdk/compileSdk 35, 0 deps runtime
+    ├── proguard-rules.pro                          # Optimización R8/ProGuard
     └── src/
         ├── main/
-        │   ├── AndroidManifest.xml             # Fullscreen inmersivo, permisos BLE MIDI, INTERNET y features hardware
-        │   ├── res/drawable/ic_launcher.xml    # Ícono vectorial hardware Omnichord
+        │   ├── AndroidManifest.xml                 # Fullscreen inmersivo, permisos BLE MIDI e INTERNET
+        │   ├── res/
+        │   │   ├── drawable/ic_launcher.xml        # Ícono vectorial (API 21–25)
+        │   │   ├── drawable/ic_launcher_background.xml
+        │   │   ├── drawable/ic_launcher_foreground.xml
+        │   │   └── drawable-v26/ic_launcher.xml    # Adaptive Icon nativo (Android 8–15)
         │   └── java/com/omnilab/touch/
-        │       ├── MainActivity.kt             # Ciclo de vida, fullscreen, permisos BLE, protección de audífonos y rotación
+        │       ├── MainActivity.kt                 # Ciclo de vida, protección audífonos, permisos BLE y WAV
         │       ├── audio/
-        │       │   ├── MusicTheory.kt          # Círculo de quintas, 96 acordes, frecuencias MIDI y 16 cuerdas
-        │       │   └── OmnichordSynthEngine.kt # Motor DSP PCM (4 voces, órgano, ritmos OM-84, chorus, reverb, reposo DSP)
+        │       │   ├── MusicTheory.kt              # 96 acordes, transposición, Auto-Bass y detector MIDI
+        │       │   ├── OmnichordSynthEngine.kt     # Motor DSP PCM (4 voces, Auto-Bass, Pitch Bend, reposo DSP)
+        │       │   └── WavRecorder.kt              # Grabador WAV 16-bit estéreo sin bloqueo (MediaStore)
         │       ├── midi/
-        │       │   └── MidiOutputEngine.kt     # Servidor periférico BLE MIDI 1.0 + salida nativa USB MIDI
+        │       │   └── MidiOutputEngine.kt         # BLE MIDI 1.0 + USB MIDI bidireccional (IN/OUT, CC, Clock)
         │       ├── update/
-        │       │   └── AppUpdateChecker.kt     # Verificador de actualizaciones in-app (version.json + GitHub Releases)
+        │       │   └── AppUpdateChecker.kt         # Verificador de actualizaciones in-app (GitHub)
         │       └── ui/
-        │           └── OmnichordInstrumentView.kt # Interfaz Canvas multitouch (10 dedos) + panel Síntesis/MIDI/App
+        │           ├── OmnichordTheme.kt           # 3 temas visuales (Dark Studio, OM-84 Vintage, Stage)
+        │           └── OmnichordInstrumentView.kt  # Canvas multitouch (10 dedos), 4 bancos y panel de 4 pestañas
         └── test/java/com/omnilab/touch/
-            ├── audio/MusicTheoryTest.kt        # Pruebas unitarias de teoría musical, acordes y Sonic Strings
-            └── update/AppUpdateCheckerTest.kt  # Pruebas unitarias del parser y comparador de versiones in-app
+            ├── audio/MusicTheoryTest.kt            # Tests de teoría, transposición, Auto-Bass y detección MIDI
+            ├── audio/WavRecorderTest.kt            # Tests de cabecera RIFF/WAVE PCM 16-bit estéreo
+            ├── midi/MidiProtocolTest.kt            # Tests de Pitch Bend 14-bit y parser BLE MIDI 1.0
+            └── update/AppUpdateCheckerTest.kt      # Tests de manifiesto y comparador semántico de versiones
 ```
 
 ---
 
-## Características principales (`v1.2.0`)
+## Características completas (`v2.0.0`)
 
-### 1. Motor de síntesis PCM en tiempo real (`OmnichordSynthEngine.kt`)
-- **Hilo de audio dedicado** con prioridad `THREAD_PRIORITY_URGENT_AUDIO` y `AudioTrack` en modo `PERFORMANCE_MODE_LOW_LATENCY` (API 26+).
-- **Zero-GC + reposo automático DSP**: arreglos primitivos preasignados, 5 tablas de onda de 2048 muestras (`harp`, `chime`, `organ`, `sine`, `chip`) y suspensión automática de Chorus/Reverb cuando termina la cola de silencio.
-- **4 Voces / Timbres para las 16 cuerdas (*Sonic Strings*)**: `OM-84 HARP`, `CELESTA`, `ANALOG PAD` y `8-BIT CHIP`, seleccionables en vivo y persistidas.
-- **Órgano de acompañamiento (*Chord Hold*)**: 5 voces (sub-bajo + tríada/séptima) con portamento suave, modo `HOLD: FIJO` o `PULSO` y **botón `⏹ STOP` instantáneo**.
-- **Caja de ritmos analógica OM-84**: 5 patrones sintetizados matemáticamente (`ROCK`, `BOSSA`, `DISCO`, `WALTZ`, `SLOW`) con reinicio exacto en el tiempo 1 y tempo ajustable (`70–160 BPM`).
-- **Efectos integrados y seguridad**: Chorus estéreo BBD, Reverb algorítmica Schroeder, osciloscopio OLED y silencio automático al desconectar audífonos (`ACTION_AUDIO_BECOMING_NOISY`).
+### 1. Motor de Síntesis PCM y Expresividad Pro
+- **4 Voces / Timbres *Sonic Strings***: `OM-84 HARP`, `CELESTA`, `ANALOG PAD` y `8-BIT CHIP`.
+- **Auto-Bass OM-84 sincronizado**: línea de bajo analógica (*walking / octave bass*) ligada a los 5 ritmos (`ROCK`, `BOSSA`, `DISCO`, `WALTZ`, `SLOW`) con reinicio exacto en el tiempo `1` y deslizador de **Volumen de Ritmo**.
+- **Transposición global (`-6` a `+6` semitonos)** y **Octava Base (`OCT 2–4`)**.
+- **Pitch Bend táctil horizontal (±2 ST)**: desliza horizontalmente sobre el *Strumplate* para aplicar vibrato o *pitch bend* continuo tanto al sintetizador interno como por MIDI.
+- **Auto-Strum (`↑ SUBIR`, `↓ BAJAR`, `⇅ ALT`, `🎲 RND`)** + **Arpegiador sincronizado al BPM (`1/8`, `1/16`)** + botón **`⏹ STOP`** instantáneo.
+- **Grabador interno a WAV 16-bit estéreo**: captura sin bloqueos (`0 GC` en el hilo de audio) guardando directamente en `Music/OMNI-TOUCH/` sin pedir permisos de almacenamiento.
+- **Reposo automático DSP** tras la cola de efectos y **silencio automático** al desconectar audífonos (`ACTION_AUDIO_BECOMING_NOISY`).
 
-### 2. Salida MIDI a Ableton Live / DAWs (`MidiOutputEngine.kt`)
-- **Bluetooth Low Energy MIDI 1.0 (`BLE MIDI`)**: servidor GATT periférico estándar (`03B80E5A-EDE8-4B33-A751-6CE34EC4C700`), activable desde **`MIDI` → `ACTIVAR BLUETOOTH BLE MIDI`**.
-  - **macOS**: conectar desde *Configuración de Audio MIDI → MIDI Studio → Bluetooth*.
-  - **Windows 10/11**: conectar con **MIDIberry** + **loopMIDI** y habilitar la entrada en Ableton Live.
-- **USB MIDI nativo (Android 6.0+ / API 23+)**: detección automática y plug-and-play al conectar el cable en modo USB **MIDI**.
-- **Ruteo de canales**:
-  - **Canal 1 (`CH 1`)**: las 16 cuerdas *Sonic Strings* con velocidad dinámica y *Note Off* sincronizado al *Sustain*.
-  - **Canal 2 (`CH 2`, opcional)**: notas del acorde activo (bajo + tríada/séptima).
-- **Modo `SOLO MIDI (0% CPU)`**: apaga el sintetizador interno para usar el teléfono exclusivamente como controlador MIDI.
-- **Botón `MIDI PANIC`**: envía *Note Off* de notas activas y `CC 123` (*All Notes Off*) en ambos canales.
+### 2. Integración MIDI / DAW Bidireccional (BLE + USB)
+- **Entrada MIDI (USB-OTG y BLE MIDI)**: conecta un teclado MIDI (como **Arturia MiniLab MkII**) para detectar acordes en tiempo real mientras rasgueas las *Sonic Strings* en pantalla.
+- **Salida BLE MIDI 1.0 y USB MIDI** con **canales configurables (`CH 1–16`)** para Arpa y Acorde, envío de **`CC 64` (Sustain)**, **`CC 74` (Brillo/Cutoff)**, **Pitch Bend 14-bit**, **MIDI Clock (`24 PPQN`)**, modo **`SOLO MIDI (0% CPU)`**, indicador **LED de actividad MIDI** y **`MIDI PANIC (CC 123)`**.
 
-### 3. Interfaz táctil multitouch y actualización dentro de la app (`OmnichordInstrumentView.kt` + `AppUpdateChecker.kt`)
-- **Un único `Canvas` acelerado por hardware**: sin jerarquías pesadas de vistas y con redibujado bajo demanda (0% uso en reposo).
-- **Multitouch de hasta 10 dedos** con interpolación de barrido en el *Strumplate* de 16 cuerdas y **respuesta háptica opcional** al cruzar cada cuerda y seleccionar acordes.
-- **Matriz en Círculo de Quintas**: 48 acordes visibles por defecto (*Major, Minor, 7th, Maj7*) ampliables a **96 acordes** (`+ACORDES`: *Min7, Dim, Aug, Sus4*) + **8 Pads de Memoria Rápida** programables (`+MEMORIA`) persistidos en `SharedPreferences`.
-- **Auto-Strum bidireccional (`↑ SUBIR`, `↓ BAJAR`, `⇅ IDA/VUELTA`)** + botón **`⏹ STOP`** al alcance del pulgar.
-- **Actualizador integrado (`SONIDO` → `✨ VOZ / APP`)**: verifica bajo demanda nuevas versiones contra `version.json` y **GitHub Releases**, muestra las novedades y permite descargar el APK actualizado con un toque.
+### 3. Ergonomía, Temas y Actualización In-App
+- **4 Bancos × 8 Pads (32 memorias rápidas)** persistidas (`B1–B4`) + matriz de 48/96 acordes en Círculo de Quintas + **respuesta háptica** opcional.
+- **3 Temas visuales**: `DARK STUDIO`, `OM-84 VINTAGE` (crema clásico 1984) y `STAGE CONTRAST` (alto contraste OLED para escenario).
+- **Actualizador integrado (`MENÚ` → `⚙ APP`)**: consulta `version.json` y *GitHub Releases* bajo demanda y descarga el nuevo APK directamente.
 
 ---
 
 ## Compilación y pruebas desde código fuente
 
-Requisitos: **JDK 17+** y **Android SDK (API 34)**.
+Requisitos: **JDK 17+** y **Android SDK (API 35)**.
 
 ```bash
-# Ejecutar pruebas unitarias
-./gradlew testDebugUnitTest
+# Pruebas unitarias + Android Lint
+./gradlew testDebugUnitTest lintDebug
 
-# Compilar APK Debug
-./gradlew assembleDebug
-
-# Compilar APK Release optimizado y firmado
-./gradlew assembleRelease
+# Compilar APKs Debug y Release
+./gradlew assembleDebug assembleRelease
 ```
 
-El APK compilado de release se genera en `app/build/outputs/apk/release/app-release.apk`.
+El APK release firmado se genera en `app/build/outputs/apk/release/app-release.apk`.

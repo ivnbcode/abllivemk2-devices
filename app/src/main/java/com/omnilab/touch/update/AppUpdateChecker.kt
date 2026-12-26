@@ -37,8 +37,8 @@ class AppUpdateChecker(
     )
 
     companion object {
-        const val FALLBACK_VERSION_CODE = 3
-        const val FALLBACK_VERSION_NAME = "1.2.0"
+        const val FALLBACK_VERSION_CODE = 4
+        const val FALLBACK_VERSION_NAME = "2.0.0"
 
         const val REPO_URL = "https://github.com/ivnbcode/abllivemk2-devices"
         const val DEFAULT_APK_URL =
