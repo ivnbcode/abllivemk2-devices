@@ -296,9 +296,8 @@ class AppUpdateChecker(
         Thread({
             val destFile = ApkFileProvider.getUpdateApkFile(context)
             val tmpFile = File(destFile.parentFile, "update_download.tmp")
-            var success = false
             try {
-                success = downloadFileWithRedirects(targetUrl, tmpFile)
+                val success = downloadFileWithRedirects(targetUrl, tmpFile)
                 if (success && isValidApkArchive(tmpFile)) {
                     if (destFile.exists()) destFile.delete()
                     if (!tmpFile.renameTo(destFile)) {
@@ -369,7 +368,7 @@ class AppUpdateChecker(
                 }
                 if (code !in 200..299) return false
 
-                val totalBytes = conn.contentLengthLong
+                val totalBytes = conn.contentLength.toLong()
                 var downloaded = 0L
                 var lastPct = -1
                 val buf = ByteArray(8192)
